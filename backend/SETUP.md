@@ -69,7 +69,7 @@ Both are safe to share and commit.
 Put both values in `src/config.js`:
 
 ```js
-export const SCRIPT_URL = "https://script.google.com/macros/s/…/exec";
+export const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxb96jWRZquD5TerzJxFaEAl7LiUxtjB7BBtrgrpJp8QLHKOf-jDESWX2UgXT_-FI03bA/exec";
 export const GOOGLE_CLIENT_ID = "1234…apps.googleusercontent.com";
 ```
 
