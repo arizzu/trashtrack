@@ -7,12 +7,11 @@ export async function processPhoto(file) {
   let takenAt = null;
   try { takenAt = await readExifDate(file); } catch { /* no usable EXIF */ }
   const img = await loadImage(file);
-  return {
-    photo: draw(img, 720, 0.72),
-    thumb: draw(img, 160, 0.6),
-    hash: dHash(img),
-    takenAt,
-  };
+  if (!img.naturalWidth || !img.naturalHeight) throw new Error("Photo has no pixels");
+  const photo = draw(img, 720, 0.72);
+  // a canvas that failed to draw gives a tiny or non-JPEG result: catch it here instead of uploading it
+  if (!photo.startsWith("data:image/jpeg") || photo.length < 4000) throw new Error("Photo came out empty");
+  return { photo, thumb: draw(img, 160, 0.6), hash: dHash(img), takenAt };
 }
 
 function loadImage(file) {

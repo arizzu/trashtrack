@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BadgeCheck, Camera, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
+  BadgeCheck, Camera, ImageOff, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
   Loader, LogIn, LogOut, Minus, Newspaper, Plus, RefreshCw, Settings, ShieldCheck, Smartphone, Sparkles, Sprout,
   Trash2, User, Users, Wine, X,
 } from "lucide-react";
-import { kg, typeOf, dayLabel, timeStr, useHold, haptic } from "./lib.js";
+import { kg, typeOf, dayLabel, timeStr, useHold, haptic, isRefused } from "./lib.js";
 
 const ICONS = {
-  BadgeCheck, Camera, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
+  BadgeCheck, Camera, ImageOff, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
   Loader, LogIn, LogOut, Minus, Newspaper, Plus, RefreshCw, Settings, ShieldCheck, Smartphone, Sparkles, Sprout,
   Trash2, User, Users, Wine, X,
 };
@@ -71,6 +71,7 @@ const STATUS = {
   pending: { label: "In review", icon: "Clock", cls: "bg-amber-500/15 text-amber-700" },
   approved: { label: "Verified", icon: "BadgeCheck", cls: "bg-green-600/15 text-green-800" },
   rejected: { label: "Rejected", icon: "CircleX", cls: "bg-red-600/12 text-red-700" },
+  broken: { label: "Photo broken", icon: "ImageOff", cls: "bg-red-600/12 text-red-700" },
 };
 
 export function StatusPill({ log }) {
@@ -88,7 +89,7 @@ export function LogRow({ log, onDelete }) {
   const [confirm, setConfirm] = useState(false);
   const canDelete = onDelete && log.sync !== "sent";
   return (
-    <li className={"glass rounded-3xl p-3 flex items-center gap-3 " + (log.status === "rejected" ? "opacity-70" : "")}>
+    <li className={"glass rounded-3xl p-3 flex items-center gap-3 " + (isRefused(log) ? "opacity-70" : "")}>
       {log.photo
         ? <img src={log.photo} alt={t.label + " pickup photo"} className="w-14 h-14 rounded-2xl object-cover shrink-0" />
         : <TypeBadge type={log.type} size={56} />}
@@ -96,11 +97,11 @@ export function LogRow({ log, onDelete }) {
         <div className="font-bold text-base">{t.label}</div>
         <div className="text-sm text-[color:var(--ink-soft)]">{dayLabel(log.ts)} · {timeStr(log.ts)}</div>
         {log.sync && <div className="mt-1"><StatusPill log={log} /></div>}
-        {log.status === "rejected" && log.reason && (
+        {isRefused(log) && log.reason && (
           <div className="text-xs text-red-700 mt-1">{log.reason}</div>
         )}
       </div>
-      <div className={"font-display font-extrabold text-xl tnum " + (log.status === "rejected" ? "line-through" : "")}>
+      <div className={"font-display font-extrabold text-xl tnum " + (isRefused(log) ? "line-through" : "")}>
         {kg(log.weight)}<span className="text-sm font-semibold"> kg</span>
       </div>
       {canDelete && (confirm
@@ -216,17 +217,24 @@ const TABS = [
 ];
 
 const BAR_PAD = 5; // matches .tabbar padding
+const LENS_SLACK = 4; // how far (px) the lens may grow into the bar's padding; it never crosses the bar's edge
 const DRAG_START = 6; // px of sideways movement before a press becomes a drag
 
 /* Drag the glass lens left and right across the tabs like iOS 26:
    it lifts into a magnifying bubble, stretches with your speed, magnifies the
-   icon under it, ticks a haptic as it crosses each tab, and snaps on release. */
+   icon under it, ticks a haptic as it crosses each tab, and snaps on release.
+   On the Log pickup screen the bar goes compact (icons only) and the + grows;
+   tapping + again, or any tab, brings the labels back. */
 export function Nav({ tab, go }) {
   const barRef = useRef(null);
   const g = useRef(null); // live gesture data (no re-render needed)
   const [pressing, setPressing] = useState(false);
   const [drag, setDrag] = useState(null); // { x, stretch } while dragging
+  const [compact, setCompact] = useState(tab === "add");
   const idx = TABS.findIndex((t) => t.id === tab);
+
+  useEffect(() => { setCompact(tab === "add"); }, [tab]);
+  const onFab = () => (tab === "add" ? setCompact((c) => !c) : go("add"));
 
   const geometry = () => {
     const r = barRef.current.getBoundingClientRect();
@@ -250,12 +258,14 @@ export function Nav({ tab, go }) {
       barRef.current.setPointerCapture(e.pointerId); // keep the drag even if the finger leaves the bar
     }
     const { left, lensW, maxX } = geometry();
-    const x = Math.max(0, Math.min(maxX, e.clientX - left - lensW / 2));
     const now = performance.now();
     const v = (e.clientX - s.lastX) / Math.max(1, now - s.lastT); // px per ms
     s.lastX = e.clientX;
     s.lastT = now;
-    const stretch = Math.min(0.28, Math.abs(v) * 0.18); // faster drag = more liquid stretch
+    const stretch = Math.min(0.18, Math.abs(v) * 0.14); // faster drag = more liquid stretch
+    // the wider the lens stretches, the further it stays from the ends, so it never pokes out of the bar
+    const grow = Math.max(0, (lensW * (1.04 + stretch - 1)) / 2 - LENS_SLACK);
+    const x = Math.max(grow, Math.min(maxX - grow, e.clientX - left - lensW / 2));
     s.x = x;
     const hover = nearest(x, lensW);
     if (hover !== s.hover) {
@@ -290,13 +300,13 @@ export function Nav({ tab, go }) {
   let lensW = 0;
   if (barRef.current) lensW = geometry().lensW;
   if (drag) {
-    const sx = 1.12 + drag.stretch;
-    const sy = 1.12 - drag.stretch * 0.55;
+    const sx = 1.04 + drag.stretch;
+    const sy = 1.04 - drag.stretch * 0.4;
     lensStyle = { transform: `translateX(${drag.x}px) scale(${sx}, ${sy})`, opacity: 1 };
     lensCenter = drag.x + lensW / 2;
   } else {
     lensStyle = {
-      transform: `translateX(${Math.max(idx, 0) * 100}%) scale(${idx < 0 ? 0.6 : pressing ? 1.1 : 1})`,
+      transform: `translateX(${Math.max(idx, 0) * 100}%) scale(${idx < 0 ? 0.6 : pressing ? 1.04 : 1})`,
       opacity: idx < 0 ? 0 : 1,
     };
   }
@@ -305,7 +315,7 @@ export function Nav({ tab, go }) {
     <nav className="tabbar-wrap" aria-label="Main">
       <div className="tabbar-row">
         <div ref={barRef}
-          className={"lg-bar tabbar" + (pressing ? " pressing" : "") + (drag ? " dragging" : "")}
+          className={"lg-bar tabbar" + (pressing ? " pressing" : "") + (drag ? " dragging" : "") + (compact ? " compact" : "")}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
           onPointerCancel={cancel}
           onPointerLeave={() => !g.current?.dragging && setPressing(false)}>
@@ -321,18 +331,19 @@ export function Nav({ tab, go }) {
             }
             return (
               <button key={t.id} className={"tab" + (lit ? " active" : "")}
-                aria-current={tab === t.id ? "page" : undefined} onClick={() => go(t.id)}>
+                aria-current={tab === t.id ? "page" : undefined} aria-label={t.label} onClick={() => { setCompact(false); go(t.id); }}>
                 <span className="tab-mag" style={lensCenter !== null ? { transform: `scale(${mag})` } : undefined}>
                   <Icon name={t.icon} size={25} stroke={lit ? 2.4 : 2} />
-                  {t.label}
+                  <span className="tab-label">{t.label}</span>
                 </span>
               </button>
             );
           })}
         </div>
-        <button className={"tab-fab " + (tab === "add" ? "btn-primary active" : "lg-bar")}
-          aria-label="Log pickup" aria-current={tab === "add" ? "page" : undefined} onClick={() => go("add")}>
-          <Icon name="Plus" size={32} stroke={2.6} />
+        <button className={"tab-fab " + (tab === "add" ? "btn-primary active" : "lg-bar") + (compact ? " big" : "")}
+          aria-label={tab === "add" ? (compact ? "Show tab labels" : "Hide tab labels") : "Log pickup"}
+          aria-current={tab === "add" ? "page" : undefined} onClick={onFab}>
+          <Icon name="Plus" size={compact ? 38 : 32} stroke={2.6} />
         </button>
       </div>
     </nav>

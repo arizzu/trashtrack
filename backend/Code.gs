@@ -7,7 +7,7 @@
  *   - flags suspicious pickups (duplicate photo, old photo, too heavy, too many per hour)
  *   - serves each user's review status and real event totals (approved pickups only)
  *
- * Admins review in the Sheet: set Status to Approved / Rejected and write a Reason.
+ * Admins review in the Sheet: set Status to Approved / Rejected / Broken photo and write a Reason.
  * Setup steps: see SETUP.md next to this file.
  */
 
@@ -26,7 +26,15 @@ const CONFIG = {
 };
 
 const TYPES = ['plastic', 'paper', 'glass', 'metal', 'general'];
-const STATUSES = ['Pending', 'Approved', 'Rejected'];
+const STATUSES = ['Pending', 'Approved', 'Rejected', 'Broken photo'];
+const BROKEN_REASON = "The photo didn't upload properly. Please log this pickup again.";
+
+// how a Sheet status is reported to the app
+function appStatus_(status, reason) {
+  const st = String(status || 'Pending');
+  if (st === 'Broken photo') return { status: 'broken', reason: String(reason || '') || BROKEN_REASON };
+  return { status: st.toLowerCase(), reason: String(reason || '') };
+}
 
 const P_HEADERS = ['ID', 'Logged at', 'Email', 'Name', 'Type', 'Weight (kg)', 'Photo', 'Photo link', 'Photo taken',
   'Flags', 'Status', 'Reviewed by', 'Reviewed at', 'Reason', 'Event', 'Photo hash', 'Photo file ID'];
@@ -149,7 +157,7 @@ function submit_(b) {
 
     // same pickup sent twice (e.g. retry after a dropped connection): answer with the existing row
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i][P.ID - 1] === p.id) return { id: p.id, status: String(rows[i][P.Status - 1]).toLowerCase() };
+      if (rows[i][P.ID - 1] === p.id) return Object.assign({ id: p.id }, appStatus_(rows[i][P.Status - 1], rows[i][P.Reason - 1]));
     }
 
     const flags = [];
@@ -180,6 +188,11 @@ function submit_(b) {
     const tz = Session.getScriptTimeZone();
     const name = Utilities.formatDate(loggedAt, tz, 'yyyy-MM-dd HHmm') + ' ' + p.type + ' ' + weight + 'kg ' + u.email.split('@')[0] + '.jpg';
     const bytes = Utilities.base64Decode(p.photo.split(',')[1]);
+    // a real JPEG starts with FF D8, ends with FF D9 and isn't tiny (bytes are signed here: FF = -1)
+    const n = bytes.length;
+    if (n < 2000 || bytes[0] !== -1 || bytes[1] !== -40 || bytes[n - 2] !== -1 || bytes[n - 1] !== -39) {
+      flags.unshift('Photo may be broken (' + Math.round(n / 1024) + ' KB)');
+    }
     const file = monthFolder_(loggedAt).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
 
     const row = [p.id, loggedAt, u.email, u.name, cap_(p.type), weight, '', '', takenAt || '',
@@ -214,7 +227,7 @@ function mine_(b) {
   const items = [];
   rows.forEach((r) => {
     if (r[P.Email - 1] !== u.email) return;
-    items.push({ id: r[P.ID - 1], status: String(r[P.Status - 1] || 'Pending').toLowerCase(), reason: String(r[P.Reason - 1] || '') });
+    items.push(Object.assign({ id: r[P.ID - 1] }, appStatus_(r[P.Status - 1], r[P.Reason - 1])));
   });
   return { items: items.slice(-1000) };
 }
@@ -263,7 +276,7 @@ function eventStats_(b) {
       const m = members[r[P.Email - 1]] || (members[r[P.Email - 1]] = { name: r[P.Name - 1], kg: 0, pendingKg: 0 });
       const st = r[P.Status - 1];
       if (st === 'Approved') m.kg += Number(r[P.WeightKg - 1]) || 0;
-      else if (st !== 'Rejected') m.pendingKg += Number(r[P.WeightKg - 1]) || 0;
+      else if (st === 'Pending' || st === '') m.pendingKg += Number(r[P.WeightKg - 1]) || 0;
     });
   }
   let total = 0, pending = 0;
@@ -317,7 +330,7 @@ function upsertUser_(email, name) {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('TrashTrack')
     .addItem('Set up sheets', 'setup')
-    .addItem('Trash photos of rejected pickups', 'trashRejectedPhotos')
+    .addItem('Trash photos of rejected / broken pickups', 'trashRejectedPhotos')
     .addToUi();
 }
 
@@ -344,7 +357,7 @@ function setup() {
   const body = p.getRange(2, 1, p.getMaxRows() - 1, P_HEADERS.length);
   const col = (n) => String.fromCharCode(64 + n);
   p.setConditionalFormatRules([
-    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$' + col(P.Status) + '2="Rejected"')
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=OR($' + col(P.Status) + '2="Rejected",$' + col(P.Status) + '2="Broken photo")')
       .setBackground('#eeeeee').setFontColor('#888888').setRanges([body]).build(),
     SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$' + col(P.Status) + '2="Approved"')
       .setBackground('#dcfce7').setRanges([body]).build(),
@@ -376,7 +389,7 @@ function trashRejectedPhotos() {
   let n = 0;
   rows.forEach((r, i) => {
     const id = r[P.PhotoFileID - 1];
-    if (r[P.Status - 1] !== 'Rejected' || !id) return;
+    if ((r[P.Status - 1] !== 'Rejected' && r[P.Status - 1] !== 'Broken photo') || !id) return;
     try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* already gone */ }
     sh.getRange(i + 2, P.PhotoLink).setValue('Photo trashed');
     sh.getRange(i + 2, P.PhotoFileID).setValue('');

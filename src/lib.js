@@ -27,7 +27,8 @@ export const dayLabel = (ts) => {
 };
 export const sum = (logs) => logs.reduce((a, l) => a + (Number(l.weight) || 0), 0);
 // pickups that count toward totals (rejected ones don't)
-export const counted = (logs) => logs.filter((l) => l.status !== "rejected");
+export const counted = (logs) => logs.filter((l) => l.status !== "rejected" && l.status !== "broken");
+export const isRefused = (l) => l.status === "rejected" || l.status === "broken";
 
 // state that survives reloads (kept in this phone's browser)
 export function useStored(key, init) {

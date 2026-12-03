@@ -90,6 +90,9 @@ Open the **Pickups** tab. New pickups arrive as **Pending**.
   duplicate photo, old photo, no photo date, over 25 kg, or many pickups in one hour.
 - Look at the photo thumbnail (or **Open photo**), then set **Status** to **Approved** or **Rejected**.
   When rejecting, write a short **Reason**. The user sees it in the app.
+- If the photo won't open or looks corrupted, set **Status** to **Broken photo**. It doesn't count, and the user is told
+  "The photo didn't upload properly. Please log this pickup again." (or your own Reason, if you write one).
+  Uploads that don't look like a complete JPEG are flagged **Photo may be broken** automatically.
 - **Reviewed by / Reviewed at** fill in automatically when you change the Status.
 - Only **Approved** pickups count toward event totals and leaderboards.
 - **Block a user:** tick **Blocked** in the **Users** tab. They're signed out and can't upload.
