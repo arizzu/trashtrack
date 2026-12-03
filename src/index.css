@@ -1,3 +1,7 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/bricolage-grotesque";
+
 /* TrashTrack — glassy green & white, built for gloved thumbs outdoors.
    Layout: one column, content scrolls above a fixed glass bottom nav. */
 :root {
@@ -13,8 +17,8 @@
   --glass-edge: rgba(255, 255, 255, 0.9);
   --ring-track: rgba(22, 163, 74, 0.12);
   --danger: #dc2626;
-  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
-  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Bricolage Grotesque Variable", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --nav-h: 84px;
   color-scheme: light;
