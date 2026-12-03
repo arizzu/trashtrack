@@ -157,31 +157,39 @@ export function Success({ weight }) {
   );
 }
 
-const NAV = [
+// iOS 26 layout: four tabs in a floating glass capsule, Add as its own round glass button
+const TABS = [
   { id: "home", label: "Home", icon: "House" },
   { id: "history", label: "History", icon: "History" },
-  { id: "add", label: "Add", icon: "Plus" },
   { id: "event", label: "Event", icon: "Users" },
   { id: "profile", label: "Profile", icon: "User" },
 ];
 
 export function Nav({ tab, go }) {
+  const [pressing, setPressing] = useState(false);
+  const idx = TABS.findIndex((t) => t.id === tab);
+  const release = () => setPressing(false);
   return (
-    <nav className="nav" aria-label="Main">
-      <div className="nav-inner">
-        {NAV.map((it) => it.id === "add" ? (
-          <button key={it.id} className="nav-item press" aria-label="Add pickup"
-            aria-current={tab === "add" ? "page" : undefined} onClick={() => go("add")}>
-            <span className="nav-add btn-primary"><Icon name="Plus" size={32} stroke={3} /></span>
-            <span className={tab === "add" ? "text-[color:var(--leaf-deep)]" : ""}>Add</span>
-          </button>
-        ) : (
-          <button key={it.id} className={"nav-item press " + (tab === it.id ? "active" : "")}
-            aria-current={tab === it.id ? "page" : undefined} onClick={() => go(it.id)}>
-            <span className="pill"><Icon name={it.icon} size={26} /></span>
-            {it.label}
-          </button>
-        ))}
+    <nav className="tabbar-wrap" aria-label="Main">
+      <div className="tabbar-row">
+        <div className={"lg-bar tabbar" + (pressing ? " pressing" : "")}
+          onPointerDown={() => setPressing(true)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release}>
+          <span className="tab-lens" aria-hidden="true" style={{
+            transform: `translateX(${Math.max(idx, 0) * 100}%) scale(${idx < 0 ? 0.6 : pressing ? 1.1 : 1})`,
+            opacity: idx < 0 ? 0 : 1,
+          }} />
+          {TABS.map((t) => (
+            <button key={t.id} className={"tab" + (tab === t.id ? " active" : "")}
+              aria-current={tab === t.id ? "page" : undefined} onClick={() => go(t.id)}>
+              <Icon name={t.icon} size={25} stroke={tab === t.id ? 2.4 : 2} />
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <button className={"tab-fab " + (tab === "add" ? "btn-primary active" : "lg-bar")}
+          aria-label="Log pickup" aria-current={tab === "add" ? "page" : undefined} onClick={() => go("add")}>
+          <Icon name="Plus" size={32} stroke={2.6} />
+        </button>
       </div>
     </nav>
   );

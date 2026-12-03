@@ -52,7 +52,7 @@ export default function App() {
 
   return (
     <>
-      <div className="bg-blobs" aria-hidden="true"><span /><span /><span /></div>
+      <div className="bg-blobs" aria-hidden="true"><span /><span /><span /><span /></div>
       <main key={tab}>{screen}</main>
       <Nav tab={tab} go={go} />
       {saved && <Success weight={saved.weight} />}
