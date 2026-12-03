@@ -84,7 +84,7 @@ export default function App() {
   const onDelete = (id) => setLogs((l) => l.filter((x) => x.id !== id || x.sync === "sent"));
 
   let screen;
-  if (tab === "history") screen = <History logs={logs} go={go} onDelete={onDelete} />;
+  if (tab === "history") screen = <History logs={logs} go={go} onDelete={onDelete} restoring={cloud.restoring} />;
   else if (tab === "add") screen = <Add onSave={save} />;
   else if (tab === "event") screen = <Event logs={logs} settings={settings} event={event} setEvent={setEvent} />;
   else if (tab === "profile") screen = (

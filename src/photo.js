@@ -14,6 +14,18 @@ export async function processPhoto(file) {
   return { photo, thumb: draw(img, 160, 0.6), hash: dHash(img), takenAt };
 }
 
+// shrink a photo sent back by the server into a small thumbnail for the phone's history
+export async function toThumb(dataUrl) {
+  if (dataUrl.length < 20000) return dataUrl;
+  const img = await new Promise((resolve, reject) => {
+    const i = new Image();
+    i.onload = () => resolve(i);
+    i.onerror = reject;
+    i.src = dataUrl;
+  });
+  return draw(img, 160, 0.6);
+}
+
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);

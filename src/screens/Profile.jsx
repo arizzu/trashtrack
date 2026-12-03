@@ -89,7 +89,7 @@ export default function Profile({ logs: allLogs, settings, setSettings, onReset,
           <p className="text-sm text-[color:var(--ink-soft)]">
             {queued > 0
               ? `${queued} pickup${queued > 1 ? "s haven't" : " hasn't"} uploaded yet and will be lost. Get signal and wait for the upload first.`
-              : "Your uploaded pickups stay safe with the organisers. This phone's copy is cleared."}
+              : "Your uploaded pickups stay safe with the organisers and come back when you sign in again."}
           </p>
           <div className="grid grid-cols-2 gap-3 mt-3">
             <button className="press h-14 rounded-full font-bold bg-white/80" onClick={() => setConfirm(false)}>Stay</button>

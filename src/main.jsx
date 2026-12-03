@@ -12,3 +12,6 @@ createRoot(document.getElementById("root")).render(
 
 // offline caching; new versions install themselves in the background
 registerSW({ immediate: true });
+
+// ask the browser not to clear this app's saved data when the phone is low on space
+navigator.storage?.persist?.().catch(() => {});

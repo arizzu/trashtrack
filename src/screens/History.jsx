@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Header, LogRow, Empty } from "../components.jsx";
 import { TYPES, kg, sum, dayKey, dayLabel, counted } from "../lib.js";
 
-export default function History({ logs, onDelete, go }) {
+export default function History({ logs, onDelete, go, restoring }) {
   const groups = useMemo(() => {
     const m = new Map();
     logs.forEach((l) => {
@@ -19,7 +19,7 @@ export default function History({ logs, onDelete, go }) {
   return (
     <div className="screen">
       <Header title="History" sub={logs.length ? `${logs.length} pickups · ${kg(total)} kg in total` : null} />
-      {logs.length === 0 ? <Empty onAdd={() => go("add")} /> : (
+      {logs.length === 0 ? <Empty loading={restoring} onAdd={() => go("add")} /> : (
         <>
           <section className="glass rounded-3xl p-4 mb-5">
             <div className="text-xs font-bold uppercase tracking-wider text-[color:var(--ink-soft)] mb-3">By type</div>

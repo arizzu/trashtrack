@@ -101,6 +101,8 @@ Open the **Pickups** tab. New pickups arrive as **Pending**.
 - Prefer **Rejected** to deleting rows, so there's a record of what was removed and why.
   Version history (**File → Version history**) can undo mistakes.
 
+The hidden **Thumb** column keeps a small copy of each photo. The app uses it to rebuild a user's history when they sign in again or their phone loses its saved data. Leave it in place.
+
 Thresholds such as 25 kg or 6 hours are in the `CONFIG` block at the top of `Code.gs`.
 
 ## Updating the script later

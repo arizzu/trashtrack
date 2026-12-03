@@ -140,7 +140,16 @@ export function SyncBanner({ cloud }) {
   );
 }
 
-export function Empty({ onAdd }) {
+export function Empty({ onAdd, loading }) {
+  if (loading) return (
+    <div className="glass rounded-3xl p-8 text-center pop-in">
+      <div className="mx-auto w-20 h-20 rounded-full grid place-items-center bg-[color:var(--leaf-soft)] text-[color:var(--leaf)]">
+        <Icon name="Loader" size={36} className="animate-spin" />
+      </div>
+      <p className="font-display font-bold text-xl mt-4">Getting your pickups…</p>
+      <p className="text-[color:var(--ink-soft)] mt-1">Loading your history from the organisers.</p>
+    </div>
+  );
   return (
     <div className="glass rounded-3xl p-8 text-center pop-in">
       <div className="mx-auto w-20 h-20 rounded-full grid place-items-center bg-[color:var(--leaf-soft)] text-[color:var(--leaf)]">

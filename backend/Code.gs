@@ -37,7 +37,7 @@ function appStatus_(status, reason) {
 }
 
 const P_HEADERS = ['ID', 'Logged at', 'Email', 'Name', 'Type', 'Weight (kg)', 'Photo', 'Photo link', 'Photo taken',
-  'Flags', 'Status', 'Reviewed by', 'Reviewed at', 'Reason', 'Event', 'Photo hash', 'Photo file ID'];
+  'Flags', 'Status', 'Reviewed by', 'Reviewed at', 'Reason', 'Event', 'Photo hash', 'Photo file ID', 'Thumb'];
 const U_HEADERS = ['Email', 'Name', 'First seen', 'Blocked'];
 const E_HEADERS = ['Code', 'Name', 'Created by', 'Created at'];
 const M_HEADERS = ['Event code', 'Email', 'Name', 'Joined at'];
@@ -196,7 +196,7 @@ function submit_(b) {
     const file = monthFolder_(loggedAt).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
 
     const row = [p.id, loggedAt, u.email, u.name, cap_(p.type), weight, '', '', takenAt || '',
-      flags.join('\n'), 'Pending', '', '', '', eventCode, hash, file.getId()];
+      flags.join('\n'), 'Pending', '', '', '', eventCode, hash, file.getId(), smallThumb_(p.thumb)];
     sh.appendRow(row);
     const r = sh.getLastRow();
     sh.getRange(r, P.PhotoLink).setFormula('=HYPERLINK("' + file.getUrl() + '","Open photo")');
@@ -218,18 +218,48 @@ function putThumbnail_(sh, r, thumb) {
   }
 }
 
-// statuses of this user's pickups, so the app can show In review / Verified / Rejected
+// small copy of the photo kept in a hidden column, so a phone can rebuild its history after sign-in
+function smallThumb_(thumb) {
+  return typeof thumb === 'string' && thumb.indexOf('data:image/') === 0 && thumb.length < 49000 ? thumb : '';
+}
+
+// All of this user's pickups. The Sheet is the master copy: the app uses this to show
+// In review / Verified / Rejected and to rebuild its history when the phone's copy is gone.
+// b.thumbsFor: pickup IDs the phone has no photo for.
 function mine_(b) {
   const u = requireUser_(b);
   const sh = sheet_('Pickups', P_HEADERS);
-  if (sh.getLastRow() < 2) return { items: [] };
+  if (sh.getLastRow() < 2) return { items: [], complete: true };
   const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues();
+  const want = {};
+  (Array.isArray(b.thumbsFor) ? b.thumbsFor.slice(0, 200) : []).forEach((id) => { want[id] = true; });
+  let fromDrive = 0;
   const items = [];
   rows.forEach((r) => {
-    if (r[P.Email - 1] !== u.email) return;
-    items.push(Object.assign({ id: r[P.ID - 1] }, appStatus_(r[P.Status - 1], r[P.Reason - 1])));
+    if (r[P.Email - 1] !== u.email || !r[P.ID - 1]) return;
+    const logged = r[P.LoggedAt - 1];
+    const item = Object.assign({
+      id: String(r[P.ID - 1]),
+      ts: logged instanceof Date ? logged.getTime() : (new Date(logged).getTime() || 0),
+      type: String(r[P.Type - 1] || 'general').toLowerCase(),
+      weight: Number(r[P.WeightKg - 1]) || 0,
+      eventCode: String(r[P.Event - 1] || ''),
+      flags: String(r[P.Flags - 1] || '').split(/\n/).filter(String),
+    }, appStatus_(r[P.Status - 1], r[P.Reason - 1]));
+    if (want[item.id]) {
+      item.thumb = String(r[P.Thumb - 1] || '');
+      // pickups from before the Thumb column: send the Drive photo (the phone shrinks it), a few per call
+      if (!item.thumb && r[P.PhotoFileID - 1] && fromDrive < 25) {
+        try {
+          const bytes = DriveApp.getFileById(r[P.PhotoFileID - 1]).getBlob().getBytes();
+          item.thumb = 'data:image/jpeg;base64,' + Utilities.base64Encode(bytes);
+          fromDrive++;
+        } catch (e) { /* photo trashed */ }
+      }
+    }
+    items.push(item);
   });
-  return { items: items.slice(-1000) };
+  return { items: items, complete: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +401,7 @@ function setup() {
   p.getRange(2, P.Flags, p.getMaxRows() - 1, 1).setWrap(true);
   p.getRange(2, P.LoggedAt, p.getMaxRows() - 1, 1).setNumberFormat('d mmm yyyy, h:mm am/pm');
   p.getRange(2, P.PhotoTaken, p.getMaxRows() - 1, 1).setNumberFormat('d mmm yyyy, h:mm am/pm');
-  p.hideColumns(P.PhotoHash, 2);
+  p.hideColumns(P.PhotoHash, 3); // Photo hash, Photo file ID, Thumb
   u.getRange(2, 4, u.getMaxRows() - 1, 1).insertCheckboxes();
 
   photoFolder_();
@@ -408,6 +438,14 @@ function sheet_(name, headers) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#16a34a').setFontColor('#ffffff');
     sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < headers.length) {
+    // a newer version added columns: add their headers on the right
+    const from = sh.getLastColumn() + 1;
+    const n = headers.length - from + 1;
+    if (sh.getMaxColumns() < headers.length) sh.insertColumnsAfter(sh.getMaxColumns(), headers.length - sh.getMaxColumns());
+    sh.getRange(1, from, 1, n).setValues([headers.slice(from - 1)])
+      .setFontWeight('bold').setBackground('#16a34a').setFontColor('#ffffff');
+    if (name === 'Pickups') sh.hideColumns(from, n);
   }
   return sh;
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, readSession, writeSession } from "./api.js";
 import { cloudEnabled } from "./config.js";
+import { toThumb } from "./photo.js";
 
 /* Keeps this phone in step with the admin Sheet.
    - New pickups are saved locally first (sync: "queued"), then uploaded one by one.
@@ -9,7 +10,10 @@ import { cloudEnabled } from "./config.js";
 export function useCloud({ logs, setLogs, settings }) {
   const [session, setSessionState] = useState(readSession);
   const [sync, setSync] = useState({ busy: false, error: "", code: "" });
+  const [restoring, setRestoring] = useState(false);
   const running = useRef(false);
+  const pulling = useRef(false);
+  const noPhoto = useRef(new Set()); // restored pickups whose photo is gone, so we stop asking
   const logsRef = useRef(logs);
   logsRef.current = logs;
   const nameRef = useRef(settings.name);
@@ -48,23 +52,58 @@ export function useCloud({ logs, setLogs, settings }) {
     }
   }, [setLogs, handleError]);
 
+  // The Sheet is the master copy. Pull this user's pickups: update review results, add pickups this
+  // phone doesn't have (cleared storage, signed in again, another phone), drop ones the admins deleted.
   const refreshStatuses = useCallback(async () => {
-    if (!cloudEnabled || !readSession()) return;
+    if (!cloudEnabled || !readSession() || pulling.current) return;
+    pulling.current = true;
+    setRestoring(logsRef.current.length === 0);
     try {
-      const { items } = await api("mine");
+      const { items, complete } = await api("mine");
       const byId = new Map(items.map((i) => [i.id, i]));
       setLogs((all) => {
         let changed = false;
-        const next = all.map((x) => {
+        const next = [];
+        for (const x of all) {
           const s = byId.get(x.id);
-          if (!s || (s.status === x.status && s.reason === (x.reason || ""))) return x;
+          if (!s) {
+            if (complete && x.sync === "sent") { changed = true; continue; } // deleted from the Sheet
+            next.push(x);
+          } else if (s.status === x.status && (s.reason || "") === (x.reason || "")) {
+            next.push(x);
+          } else {
+            changed = true;
+            next.push({ ...x, sync: "sent", status: s.status, reason: s.reason });
+          }
+        }
+        const have = new Set(all.map((x) => x.id));
+        for (const s of items) {
+          if (have.has(s.id) || !s.ts || !s.type) continue; // older backends send status only
           changed = true;
-          return { ...x, sync: "sent", status: s.status, reason: s.reason };
-        });
-        return changed ? next : all;
+          next.push({ id: s.id, ts: s.ts, type: s.type, weight: s.weight, eventCode: s.eventCode || "",
+            flags: s.flags || [], status: s.status, reason: s.reason, sync: "sent", photo: "" });
+        }
+        return changed ? next.sort((a, b) => b.ts - a.ts) : all;
       });
+
+      // photos for restored pickups, fetched separately so the status check above stays quick
+      const missing = items.filter((s) => s.ts && !noPhoto.current.has(s.id)
+        && !logsRef.current.some((x) => x.id === s.id && x.photo)).map((s) => s.id).slice(-100); // newest first
+      if (missing.length) {
+        const res = await api("mine", { thumbsFor: missing });
+        const thumbs = new Map();
+        for (const s of res.items) {
+          if (!missing.includes(s.id) || s.thumb === undefined) continue;
+          if (!s.thumb) { noPhoto.current.add(s.id); continue; }
+          try { thumbs.set(s.id, await toThumb(s.thumb)); } catch { noPhoto.current.add(s.id); }
+        }
+        if (thumbs.size) setLogs((all) => all.map((x) => (thumbs.has(x.id) && !x.photo ? { ...x, photo: thumbs.get(x.id) } : x)));
+      }
     } catch (err) {
       if (err.code === "auth" || err.code === "blocked") handleError(err);
+    } finally {
+      pulling.current = false;
+      setRestoring(false);
     }
   }, [setLogs, handleError]);
 
@@ -81,5 +120,5 @@ export function useCloud({ logs, setLogs, settings }) {
   }, [session, syncNow, upload, refreshStatuses]);
 
   const queued = logs.filter((l) => l.sync === "queued").length;
-  return { session, setSession, sync, queued, upload, syncNow };
+  return { session, setSession, sync, queued, upload, syncNow, restoring };
 }

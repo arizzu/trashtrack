@@ -59,7 +59,7 @@ export default function Home({ logs, settings, go, cloud }) {
         )}
       </div>
       {logs.length === 0
-        ? <Empty />
+        ? <Empty loading={cloud?.restoring} />
         : <ul className="flex flex-col gap-3 list-in">{logs.slice(0, 5).map((l) => <LogRow key={l.id} log={l} />)}</ul>}
     </div>
   );
