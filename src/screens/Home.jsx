@@ -1,9 +1,10 @@
-import { Icon, Ring, LogRow, Empty } from "../components.jsx";
-import { kg, sum, isToday } from "../lib.js";
+import { Icon, Ring, LogRow, Empty, SyncBanner } from "../components.jsx";
+import { kg, sum, isToday, counted } from "../lib.js";
 
-export default function Home({ logs, settings, go }) {
-  const todayKg = sum(logs.filter((l) => isToday(l.ts)));
-  const totalKg = sum(logs);
+export default function Home({ logs, settings, go, cloud }) {
+  const valid = counted(logs);
+  const todayKg = sum(valid.filter((l) => isToday(l.ts)));
+  const totalKg = sum(valid);
   const first = (settings.name || "Champ").split(" ")[0];
 
   return (
@@ -20,6 +21,8 @@ export default function Home({ logs, settings, go }) {
           <Icon name="User" size={26} />
         </button>
       </header>
+
+      <SyncBanner cloud={cloud} />
 
       <section className="glass rounded-[32px] p-6 text-center">
         <Ring value={todayKg} goal={settings.goal} />
@@ -38,7 +41,7 @@ export default function Home({ logs, settings, go }) {
         </div>
         <div className="glass rounded-3xl p-4">
           <div className="text-xs font-bold uppercase tracking-wider text-[color:var(--ink-soft)]">Pickups</div>
-          <div className="font-display font-extrabold tnum text-4xl mt-1 leading-none">{logs.length}</div>
+          <div className="font-display font-extrabold tnum text-4xl mt-1 leading-none">{valid.length}</div>
         </div>
       </section>
 

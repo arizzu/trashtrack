@@ -1,0 +1,440 @@
+/**
+ * TrashTrack backend — Google Apps Script bound to the admin Google Sheet.
+ *
+ * The phone app POSTs JSON here. This script:
+ *   - checks Google sign-in and hands out 30-day sessions
+ *   - saves each pickup photo into a Drive folder and adds a row to the "Pickups" sheet
+ *   - flags suspicious pickups (duplicate photo, old photo, too heavy, too many per hour)
+ *   - serves each user's review status and real event totals (approved pickups only)
+ *
+ * Admins review in the Sheet: set Status to Approved / Rejected and write a Reason.
+ * Setup steps: see SETUP.md next to this file.
+ */
+
+// ---------------------------------------------------------------------------
+// Settings — edit these
+// ---------------------------------------------------------------------------
+const CONFIG = {
+  // OAuth client ID from Google Cloud Console (SETUP.md step 3)
+  CLIENT_ID: 'PASTE_YOUR_CLIENT_ID.apps.googleusercontent.com',
+  PHOTO_FOLDER_NAME: 'TrashTrack Photos',
+  MAX_KG: 25,               // flag a single pickup heavier than this
+  MAX_PER_HOUR: 10,         // flag when one person logs more than this in an hour
+  MAX_PHOTO_AGE_HOURS: 6,   // flag photos taken longer ago than this
+  DUP_DISTANCE: 6,          // photo fingerprints this close (0–64) count as the same photo
+  SESSION_DAYS: 30,         // how long a sign-in lasts on a phone
+};
+
+const TYPES = ['plastic', 'paper', 'glass', 'metal', 'general'];
+const STATUSES = ['Pending', 'Approved', 'Rejected'];
+
+const P_HEADERS = ['ID', 'Logged at', 'Email', 'Name', 'Type', 'Weight (kg)', 'Photo', 'Photo link', 'Photo taken',
+  'Flags', 'Status', 'Reviewed by', 'Reviewed at', 'Reason', 'Event', 'Photo hash', 'Photo file ID'];
+const U_HEADERS = ['Email', 'Name', 'First seen', 'Blocked'];
+const E_HEADERS = ['Code', 'Name', 'Created by', 'Created at'];
+const M_HEADERS = ['Event code', 'Email', 'Name', 'Joined at'];
+
+// 1-based column numbers for the Pickups sheet, e.g. P.Status, P.WeightKg, P.PhotoFileID
+const P = P_HEADERS.reduce((o, h, i) => {
+  const key = h.split(/[^A-Za-z]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
+  o[key] = i + 1;
+  return o;
+}, {});
+
+// ---------------------------------------------------------------------------
+// Web app entry points
+// ---------------------------------------------------------------------------
+function doGet() {
+  return json_({ ok: true, app: 'TrashTrack', message: 'Backend is running.' });
+}
+
+function doPost(e) {
+  let body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return json_({ ok: false, error: 'Bad request' });
+  }
+  const fn = ACTIONS[body.action];
+  if (!fn) return json_({ ok: false, error: 'Unknown action' });
+  try {
+    return json_(Object.assign({ ok: true }, fn(body)));
+  } catch (err) {
+    console.error(body.action, err);
+    return json_({ ok: false, error: String(err.message || err), code: err.code || 'error' });
+  }
+}
+
+const ACTIONS = {
+  signIn: signIn_,
+  submit: submit_,
+  mine: mine_,
+  createEvent: createEvent_,
+  joinEvent: joinEvent_,
+  eventStats: eventStats_,
+};
+
+// ---------------------------------------------------------------------------
+// Sign-in and sessions
+// ---------------------------------------------------------------------------
+function signIn_(b) {
+  const info = verifyGoogleToken_(b.credential);
+  const user = upsertUser_(info.email, info.name || b.name || info.email);
+  if (user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
+
+  const props = PropertiesService.getScriptProperties();
+  pruneSessions_(props);
+  const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  props.setProperty('s_' + token, JSON.stringify({ email: info.email, exp: Date.now() + CONFIG.SESSION_DAYS * 864e5 }));
+  return { session: token, email: info.email, name: user.name, picture: info.picture || '' };
+}
+
+function verifyGoogleToken_(credential) {
+  if (!credential) throw err_('Missing Google sign-in.', 'auth');
+  const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential),
+    { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw err_('Google sign-in could not be verified. Try again.', 'auth');
+  const info = JSON.parse(res.getContentText());
+  if (info.aud !== CONFIG.CLIENT_ID) throw err_('This sign-in belongs to a different app.', 'auth');
+  if (String(info.email_verified) !== 'true') throw err_('Your Google email is not verified.', 'auth');
+  if (Number(info.exp) * 1000 < Date.now()) throw err_('Sign-in expired. Try again.', 'auth');
+  return info;
+}
+
+function requireUser_(b) {
+  const props = PropertiesService.getScriptProperties();
+  const raw = b.session && props.getProperty('s_' + b.session);
+  if (!raw) throw err_('Please sign in again.', 'auth');
+  const s = JSON.parse(raw);
+  if (s.exp < Date.now()) {
+    props.deleteProperty('s_' + b.session);
+    throw err_('Please sign in again.', 'auth');
+  }
+  const user = findUser_(s.email);
+  if (user && user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
+  return { email: s.email, name: (b.name && String(b.name).slice(0, 60)) || (user && user.name) || s.email };
+}
+
+function pruneSessions_(props) {
+  const all = props.getProperties();
+  const now = Date.now();
+  Object.keys(all).forEach((k) => {
+    if (k.indexOf('s_') !== 0) return;
+    try { if (JSON.parse(all[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pickups
+// ---------------------------------------------------------------------------
+function submit_(b) {
+  const u = requireUser_(b);
+  const p = b.pickup || {};
+  if (!p.id || typeof p.id !== 'string' || p.id.length > 64) throw err_('Missing pickup ID.');
+  if (TYPES.indexOf(p.type) < 0) throw err_('Unknown trash type.');
+  const weight = Math.round(Number(p.weight) * 10) / 10;
+  if (!(weight > 0 && weight <= 500)) throw err_('Weight must be between 0.1 and 500 kg.');
+  if (typeof p.photo !== 'string' || p.photo.indexOf('data:image/') !== 0) throw err_('A photo is required.');
+  if (p.photo.length > 3e6) throw err_('Photo is too large.');
+  const loggedAt = Number(p.loggedAt) > 0 ? new Date(Number(p.loggedAt)) : new Date();
+  const takenAt = Number(p.takenAt) > 0 ? new Date(Number(p.takenAt)) : null;
+  const hash = /^[0-9a-f]{16}$/.test(p.hash || '') ? p.hash : '';
+  const eventCode = /^[A-Z0-9]{4,8}$/.test(p.eventCode || '') ? p.eventCode : '';
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const sh = sheet_('Pickups', P_HEADERS);
+    const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues() : [];
+
+    // same pickup sent twice (e.g. retry after a dropped connection): answer with the existing row
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i][P.ID - 1] === p.id) return { id: p.id, status: String(rows[i][P.Status - 1]).toLowerCase() };
+    }
+
+    const flags = [];
+    if (weight > CONFIG.MAX_KG) flags.push('Heavy: over ' + CONFIG.MAX_KG + ' kg');
+
+    const hourAgo = Date.now() - 36e5;
+    const recent = rows.filter((r) => r[P.Email - 1] === u.email && new Date(r[P.LoggedAt - 1]).getTime() > hourAgo).length;
+    if (recent >= CONFIG.MAX_PER_HOUR) flags.push('Many pickups: ' + (recent + 1) + ' in 1 hour');
+
+    if (!takenAt) flags.push('No photo date');
+    else {
+      const ageH = (loggedAt.getTime() - takenAt.getTime()) / 36e5;
+      if (ageH > CONFIG.MAX_PHOTO_AGE_HOURS) flags.push('Old photo: taken ' + formatAge_(ageH) + ' before logging');
+    }
+
+    if (hash) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const other = String(rows[i][P.PhotoHash - 1] || '');
+        if (other.length === 16 && hamming_(hash, other) <= CONFIG.DUP_DISTANCE) {
+          const who = rows[i][P.Email - 1] === u.email ? 'own' : 'other user';
+          flags.push('Duplicate photo: matches ' + rows[i][P.ID - 1] + ' (' + who + ')');
+          break;
+        }
+      }
+    }
+
+    // save the photo to Drive
+    const tz = Session.getScriptTimeZone();
+    const name = Utilities.formatDate(loggedAt, tz, 'yyyy-MM-dd HHmm') + ' ' + p.type + ' ' + weight + 'kg ' + u.email.split('@')[0] + '.jpg';
+    const bytes = Utilities.base64Decode(p.photo.split(',')[1]);
+    const file = monthFolder_(loggedAt).createFile(Utilities.newBlob(bytes, 'image/jpeg', name));
+
+    const row = [p.id, loggedAt, u.email, u.name, cap_(p.type), weight, '', '', takenAt || '',
+      flags.join('\n'), 'Pending', '', '', '', eventCode, hash, file.getId()];
+    sh.appendRow(row);
+    const r = sh.getLastRow();
+    sh.getRange(r, P.PhotoLink).setFormula('=HYPERLINK("' + file.getUrl() + '","Open photo")');
+    putThumbnail_(sh, r, p.thumb);
+    return { id: p.id, status: 'pending', flags: flags };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function putThumbnail_(sh, r, thumb) {
+  if (typeof thumb !== 'string' || thumb.indexOf('data:image/') !== 0 || thumb.length > 200000) return;
+  try {
+    const img = SpreadsheetApp.newCellImage().setSourceUrl(thumb).setAltTextTitle('Pickup photo').build();
+    sh.getRange(r, P.Photo).setValue(img);
+    sh.setRowHeight(r, 84);
+  } catch (e) {
+    sh.getRange(r, P.Photo).setValue('see link →');
+  }
+}
+
+// statuses of this user's pickups, so the app can show In review / Verified / Rejected
+function mine_(b) {
+  const u = requireUser_(b);
+  const sh = sheet_('Pickups', P_HEADERS);
+  if (sh.getLastRow() < 2) return { items: [] };
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues();
+  const items = [];
+  rows.forEach((r) => {
+    if (r[P.Email - 1] !== u.email) return;
+    items.push({ id: r[P.ID - 1], status: String(r[P.Status - 1] || 'Pending').toLowerCase(), reason: String(r[P.Reason - 1] || '') });
+  });
+  return { items: items.slice(-1000) };
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+function createEvent_(b) {
+  const u = requireUser_(b);
+  const sh = sheet_('Events', E_HEADERS);
+  const existing = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => r[0]) : [];
+  let code;
+  do code = randomCode_(); while (existing.indexOf(code) >= 0);
+  const name = String(b.name || '').trim().slice(0, 60) || (u.name + "'s clean-up");
+  sh.appendRow([code, name, u.email, new Date()]);
+  addMember_(code, u);
+  return { event: { code: code, name: name } };
+}
+
+function joinEvent_(b) {
+  const u = requireUser_(b);
+  const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const ev = findEvent_(code);
+  if (!ev) throw err_('No event with code ' + code + '. Check the code and try again.', 'notfound');
+  addMember_(code, u);
+  return { event: ev };
+}
+
+function eventStats_(b) {
+  const u = requireUser_(b);
+  const code = String(b.code || '').toUpperCase();
+  const ev = findEvent_(code);
+  if (!ev) throw err_('This event no longer exists.', 'notfound');
+
+  const msh = sheet_('Members', M_HEADERS);
+  const members = {};
+  if (msh.getLastRow() > 1) {
+    msh.getRange(2, 1, msh.getLastRow() - 1, M_HEADERS.length).getValues().forEach((r) => {
+      if (r[0] === code) members[r[1]] = { name: r[2], kg: 0, pendingKg: 0 };
+    });
+  }
+  const psh = sheet_('Pickups', P_HEADERS);
+  if (psh.getLastRow() > 1) {
+    psh.getRange(2, 1, psh.getLastRow() - 1, P_HEADERS.length).getValues().forEach((r) => {
+      if (r[P.Event - 1] !== code) return;
+      const m = members[r[P.Email - 1]] || (members[r[P.Email - 1]] = { name: r[P.Name - 1], kg: 0, pendingKg: 0 });
+      const st = r[P.Status - 1];
+      if (st === 'Approved') m.kg += Number(r[P.WeightKg - 1]) || 0;
+      else if (st !== 'Rejected') m.pendingKg += Number(r[P.WeightKg - 1]) || 0;
+    });
+  }
+  let total = 0, pending = 0;
+  const list = Object.keys(members).map((email) => {
+    const m = members[email];
+    total += m.kg; pending += m.pendingKg;
+    return { name: m.name, kg: round1_(m.kg), pendingKg: round1_(m.pendingKg), me: email === u.email };
+  }).sort((a, b2) => b2.kg - a.kg);
+  return { event: ev, total: round1_(total), pending: round1_(pending), members: list };
+}
+
+function addMember_(code, u) {
+  const sh = sheet_('Members', M_HEADERS);
+  const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues() : [];
+  if (rows.some((r) => r[0] === code && r[1] === u.email)) return;
+  sh.appendRow([code, u.email, u.name, new Date()]);
+}
+
+function findEvent_(code) {
+  const sh = sheet_('Events', E_HEADERS);
+  if (sh.getLastRow() < 2) return null;
+  const r = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().find((x) => x[0] === code);
+  return r ? { code: r[0], name: r[1] } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+function findUser_(email) {
+  const sh = sheet_('Users', U_HEADERS);
+  if (sh.getLastRow() < 2) return null;
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, U_HEADERS.length).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i][0] === email) return { row: i + 2, name: rows[i][1], blocked: rows[i][3] === true };
+  }
+  return null;
+}
+
+function upsertUser_(email, name) {
+  const found = findUser_(email);
+  if (found) return found;
+  const sh = sheet_('Users', U_HEADERS);
+  sh.appendRow([email, name, new Date(), false]);
+  sh.getRange(sh.getLastRow(), 4).insertCheckboxes();
+  return { row: sh.getLastRow(), name: name, blocked: false };
+}
+
+// ---------------------------------------------------------------------------
+// Admin menu and review helpers (used inside the Sheet)
+// ---------------------------------------------------------------------------
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('TrashTrack')
+    .addItem('Set up sheets', 'setup')
+    .addItem('Trash photos of rejected pickups', 'trashRejectedPhotos')
+    .addToUi();
+}
+
+// stamp who reviewed a pickup when its Status changes
+function onEdit(e) {
+  const sh = e.range.getSheet();
+  if (sh.getName() !== 'Pickups' || e.range.getRow() < 2 || e.range.getColumn() !== P.Status || e.range.getNumRows() > 1) return;
+  const who = (e.user && e.user.getEmail && e.user.getEmail()) || 'admin';
+  sh.getRange(e.range.getRow(), P.ReviewedBy, 1, 2).setValues([[who, new Date()]]);
+}
+
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  const p = sheet_('Pickups', P_HEADERS);
+  const u = sheet_('Users', U_HEADERS);
+  sheet_('Events', E_HEADERS);
+  sheet_('Members', M_HEADERS);
+
+  // Status dropdown
+  const rule = SpreadsheetApp.newDataValidation().requireValueInList(STATUSES, true).setAllowInvalid(false).build();
+  p.getRange(2, P.Status, p.getMaxRows() - 1, 1).setDataValidation(rule);
+
+  // colours: flagged rows orange, approved green, rejected grey
+  const body = p.getRange(2, 1, p.getMaxRows() - 1, P_HEADERS.length);
+  const col = (n) => String.fromCharCode(64 + n);
+  p.setConditionalFormatRules([
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$' + col(P.Status) + '2="Rejected"')
+      .setBackground('#eeeeee').setFontColor('#888888').setRanges([body]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=$' + col(P.Status) + '2="Approved"')
+      .setBackground('#dcfce7').setRanges([body]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied('=AND($' + col(P.Status) + '2="Pending",$' + col(P.Flags) + '2<>"")')
+      .setBackground('#ffedd5').setRanges([body]).build(),
+  ]);
+
+  p.setColumnWidth(P.Photo, 110);
+  p.setColumnWidth(P.Flags, 260);
+  p.setColumnWidth(P.Reason, 200);
+  p.getRange(2, P.Flags, p.getMaxRows() - 1, 1).setWrap(true);
+  p.getRange(2, P.LoggedAt, p.getMaxRows() - 1, 1).setNumberFormat('d mmm yyyy, h:mm am/pm');
+  p.getRange(2, P.PhotoTaken, p.getMaxRows() - 1, 1).setNumberFormat('d mmm yyyy, h:mm am/pm');
+  p.hideColumns(P.PhotoHash, 2);
+  u.getRange(2, 4, u.getMaxRows() - 1, 1).insertCheckboxes();
+
+  photoFolder_();
+  const sheet1 = ss.getSheetByName('Sheet1');
+  if (sheet1 && sheet1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sheet1);
+  ss.setActiveSheet(p);
+  SpreadsheetApp.getUi().alert('TrashTrack is set up.\n\nPhotos will be saved in the Drive folder "' + CONFIG.PHOTO_FOLDER_NAME +
+    '".\nNext: Deploy → New deployment → Web app (see SETUP.md).');
+}
+
+function trashRejectedPhotos() {
+  const sh = sheet_('Pickups', P_HEADERS);
+  if (sh.getLastRow() < 2) return;
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues();
+  let n = 0;
+  rows.forEach((r, i) => {
+    const id = r[P.PhotoFileID - 1];
+    if (r[P.Status - 1] !== 'Rejected' || !id) return;
+    try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* already gone */ }
+    sh.getRange(i + 2, P.PhotoLink).setValue('Photo trashed');
+    sh.getRange(i + 2, P.PhotoFileID).setValue('');
+    n++;
+  });
+  SpreadsheetApp.getUi().alert(n + ' photo(s) moved to Drive trash. They can be restored from Drive trash for 30 days.');
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+function sheet_(name, headers) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#16a34a').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function photoFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('folderId');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (e) { /* folder deleted: make a new one */ }
+  }
+  const folder = DriveApp.createFolder(CONFIG.PHOTO_FOLDER_NAME);
+  props.setProperty('folderId', folder.getId());
+  return folder;
+}
+
+function monthFolder_(date) {
+  const root = photoFolder_();
+  const name = Utilities.formatDate(date, Session.getScriptTimeZone(), 'yyyy-MM');
+  const it = root.getFoldersByName(name);
+  return it.hasNext() ? it.next() : root.createFolder(name);
+}
+
+function hamming_(a, b) {
+  let d = 0;
+  for (let i = 0; i < 16; i++) {
+    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x) { d += x & 1; x >>= 1; }
+  }
+  return d;
+}
+
+function randomCode_() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let c = '';
+  for (let i = 0; i < 6; i++) c += abc[Math.floor(Math.random() * abc.length)];
+  return c;
+}
+
+function formatAge_(h) { return h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days'; }
+function cap_(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function round1_(n) { return Math.round(n * 10) / 10; }
+function err_(message, code) { const e = new Error(message); e.code = code || 'error'; return e; }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }

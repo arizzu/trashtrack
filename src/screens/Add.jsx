@@ -1,13 +1,17 @@
 import { useRef, useState } from "react";
 import { Header, Icon, Stepper } from "../components.jsx";
-import { TYPES, compressPhoto } from "../lib.js";
+import { TYPES } from "../lib.js";
+import { processPhoto } from "../photo.js";
 
 const DEFAULT_WEIGHT = 0.5;
 
 export default function Add({ onSave }) {
   const [type, setType] = useState(null);
   const [weight, setWeight] = useState(DEFAULT_WEIGHT);
-  const [photo, setPhoto] = useState(null);
+  const [shot, setShot] = useState(null); // { photo, thumb, hash, takenAt }
+  const [photoError, setPhotoError] = useState("");
+  const photo = shot && shot.photo;
+  const setPhoto = (v) => setShot(v);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
 
@@ -22,10 +26,12 @@ export default function Add({ onSave }) {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     setBusy(true);
+    setPhotoError("");
     try {
-      setPhoto(await compressPhoto(f));
+      setShot(await processPhoto(f));
     } catch (err) {
       console.warn(err);
+      setPhotoError("That photo couldn't be opened. Try taking it again.");
     }
     setBusy(false);
     e.target.value = "";
@@ -82,8 +88,10 @@ export default function Add({ onSave }) {
         </button>
       )}
 
+      {photoError && <p className="text-center text-sm font-semibold text-red-600 mt-3" role="alert">{photoError}</p>}
+
       <button className="press btn-primary w-full h-20 rounded-full mt-8 font-display font-extrabold text-2xl flex items-center justify-center gap-3"
-        disabled={!canSave} onClick={() => onSave({ type, weight: Math.round(Number(weight) * 10) / 10, photo })}>
+        disabled={!canSave} onClick={() => onSave({ type, weight: Math.round(Number(weight) * 10) / 10, ...shot })}>
         <Icon name="Check" size={30} stroke={3} /> Save
       </button>
       {missing.length > 0 && !busy && (

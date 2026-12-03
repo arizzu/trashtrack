@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Header, Icon, Stepper } from "../components.jsx";
-import { kg, sum, dayKey } from "../lib.js";
+import { kg, sum, dayKey, counted } from "../lib.js";
+import { cloudEnabled } from "../config.js";
 
 function streakDays(logs) {
   const days = new Set(logs.map((l) => dayKey(l.ts)));
@@ -14,8 +15,11 @@ function streakDays(logs) {
   return streak;
 }
 
-export default function Profile({ logs, settings, setSettings, onReset }) {
+export default function Profile({ logs: allLogs, settings, setSettings, onReset, cloud, onSignOut }) {
   const [confirm, setConfirm] = useState(false);
+  const logs = counted(allLogs);
+  const session = cloudEnabled && cloud ? cloud.session : null;
+  const queued = cloud ? cloud.queued : 0;
   const step = (d) => setSettings((s) => ({ ...s, goal: Math.max(0.5, Math.min(200, Math.round((s.goal + d) * 2) / 2)) }));
 
   const streak = streakDays(logs);
@@ -67,7 +71,36 @@ export default function Profile({ logs, settings, setSettings, onReset }) {
         </p>
       </section>
 
-      {confirm ? (
+      {session && (
+        <section className="glass rounded-3xl p-4 mt-4 flex items-center gap-3">
+          {session.picture
+            ? <img src={session.picture} alt="" referrerPolicy="no-referrer" className="w-11 h-11 rounded-full shrink-0" />
+            : <span className="w-11 h-11 rounded-full grid place-items-center bg-[color:var(--leaf-soft)] text-[color:var(--leaf-deep)] shrink-0"><Icon name="User" size={22} /></span>}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold uppercase tracking-wider text-[color:var(--ink-soft)]">Signed in as</div>
+            <div className="font-semibold truncate">{session.email}</div>
+          </div>
+        </section>
+      )}
+
+      {session ? (confirm ? (
+        <div className="glass rounded-3xl p-4 mt-6 pop-in">
+          <p className="font-bold">Sign out of TrashTrack?</p>
+          <p className="text-sm text-[color:var(--ink-soft)]">
+            {queued > 0
+              ? `${queued} pickup${queued > 1 ? "s haven't" : " hasn't"} uploaded yet and will be lost. Get signal and wait for the upload first.`
+              : "Your uploaded pickups stay safe with the organisers. This phone's copy is cleared."}
+          </p>
+          <div className="grid grid-cols-2 gap-3 mt-3">
+            <button className="press h-14 rounded-full font-bold bg-white/80" onClick={() => setConfirm(false)}>Stay</button>
+            <button className="press h-14 rounded-full font-bold bg-red-600 text-white" onClick={onSignOut}>Sign out</button>
+          </div>
+        </div>
+      ) : (
+        <button className="press w-full h-14 rounded-full mt-6 font-bold text-red-600 bg-white/70 flex items-center justify-center gap-2" onClick={() => setConfirm(true)}>
+          <Icon name="LogOut" size={20} /> Sign out
+        </button>
+      )) : confirm ? (
         <div className="glass rounded-3xl p-4 mt-6 pop-in">
           <p className="font-bold">Delete all {logs.length} pickups and reset settings?</p>
           <p className="text-sm text-[color:var(--ink-soft)]">This can't be undone.</p>

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Header, LogRow, Empty } from "../components.jsx";
-import { TYPES, kg, sum, dayKey, dayLabel } from "../lib.js";
+import { TYPES, kg, sum, dayKey, dayLabel, counted } from "../lib.js";
 
 export default function History({ logs, onDelete, go }) {
   const groups = useMemo(() => {
@@ -12,8 +12,9 @@ export default function History({ logs, onDelete, go }) {
     });
     return [...m.values()];
   }, [logs]);
-  const total = sum(logs);
-  const byType = TYPES.map((t) => ({ ...t, kg: sum(logs.filter((l) => l.type === t.id)) })).filter((t) => t.kg > 0);
+  const valid = counted(logs);
+  const total = sum(valid);
+  const byType = TYPES.map((t) => ({ ...t, kg: sum(valid.filter((l) => l.type === t.id)) })).filter((t) => t.kg > 0);
 
   return (
     <div className="screen">
@@ -23,7 +24,7 @@ export default function History({ logs, onDelete, go }) {
           <section className="glass rounded-3xl p-4 mb-5">
             <div className="text-xs font-bold uppercase tracking-wider text-[color:var(--ink-soft)] mb-3">By type</div>
             <div className="flex h-4 rounded-full overflow-hidden bg-[color:var(--ring-track)]">
-              {byType.map((t) => <div key={t.id} style={{ width: (t.kg / total) * 100 + "%", background: t.color }} />)}
+              {total > 0 && byType.map((t) => <div key={t.id} style={{ width: (t.kg / total) * 100 + "%", background: t.color }} />)}
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-2 mt-3">
               {byType.map((t) => (
@@ -38,7 +39,7 @@ export default function History({ logs, onDelete, go }) {
             <section key={dayKey(g[0].ts)} className="mb-5">
               <div className="flex justify-between items-baseline mb-2 px-1">
                 <h2 className="font-display font-bold text-lg">{dayLabel(g[0].ts)}</h2>
-                <span className="font-bold tnum text-[color:var(--leaf-deep)]">{kg(sum(g))} kg</span>
+                <span className="font-bold tnum text-[color:var(--leaf-deep)]">{kg(sum(counted(g)))} kg</span>
               </div>
               <ul className="flex flex-col gap-3">
                 {g.map((l) => <LogRow key={l.id} log={l} onDelete={onDelete} />)}

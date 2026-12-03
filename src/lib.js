@@ -26,6 +26,8 @@ export const dayLabel = (ts) => {
   return new Date(ts).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 };
 export const sum = (logs) => logs.reduce((a, l) => a + (Number(l.weight) || 0), 0);
+// pickups that count toward totals (rejected ones don't)
+export const counted = (logs) => logs.filter((l) => l.status !== "rejected");
 
 // state that survives reloads (kept in this phone's browser)
 export function useStored(key, init) {
@@ -45,29 +47,6 @@ export function useStored(key, init) {
     }
   }, [key, v]);
   return [v, setV];
-}
-
-// shrink camera photos so they fit in phone storage
-export function compressPhoto(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = reject;
-      img.onload = () => {
-        const max = 480;
-        const s = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement("canvas");
-        c.width = Math.round(img.width * s);
-        c.height = Math.round(img.height * s);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL("image/jpeg", 0.7));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
 }
 
 /* ---------- haptics ----------

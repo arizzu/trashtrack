@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Camera, Check, Circle, Copy, CupSoda, Cylinder, History, House, Loader, LogIn, Minus, Newspaper, Plus,
-  Settings, Smartphone, Sparkles, Sprout, Trash2, User, Users, Wine, X,
+  BadgeCheck, Camera, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
+  Loader, LogIn, LogOut, Minus, Newspaper, Plus, RefreshCw, Settings, ShieldCheck, Smartphone, Sparkles, Sprout,
+  Trash2, User, Users, Wine, X,
 } from "lucide-react";
 import { kg, typeOf, dayLabel, timeStr, useHold, haptic } from "./lib.js";
 
 const ICONS = {
-  Camera, Check, Circle, Copy, CupSoda, Cylinder, History, House, Loader, LogIn, Minus, Newspaper, Plus,
-  Settings, Smartphone, Sparkles, Sprout, Trash2, User, Users, Wine, X,
+  BadgeCheck, Camera, Check, Circle, CircleX, Clock, CloudOff, CloudUpload, Copy, CupSoda, Cylinder, History, House,
+  Loader, LogIn, LogOut, Minus, Newspaper, Plus, RefreshCw, Settings, ShieldCheck, Smartphone, Sparkles, Sprout,
+  Trash2, User, Users, Wine, X,
 };
 
 export function Icon({ name, size = 24, stroke = 2.2, className = "" }) {
@@ -63,22 +65,45 @@ export function TypeBadge({ type, size = 48 }) {
   );
 }
 
+// review state of a pickup that goes to the admins (absent in local-only mode)
+const STATUS = {
+  queued: { label: "Waiting to upload", icon: "CloudOff", cls: "bg-slate-500/10 text-slate-600" },
+  pending: { label: "In review", icon: "Clock", cls: "bg-amber-500/15 text-amber-700" },
+  approved: { label: "Verified", icon: "BadgeCheck", cls: "bg-green-600/15 text-green-800" },
+  rejected: { label: "Rejected", icon: "CircleX", cls: "bg-red-600/12 text-red-700" },
+};
+
+export function StatusPill({ log }) {
+  if (!log.sync) return null;
+  const s = STATUS[log.sync === "queued" ? "queued" : log.status] || STATUS.pending;
+  return (
+    <span className={"inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold " + s.cls}>
+      <Icon name={s.icon} size={13} stroke={2.6} /> {s.label}
+    </span>
+  );
+}
+
 export function LogRow({ log, onDelete }) {
   const t = typeOf(log.type);
   const [confirm, setConfirm] = useState(false);
+  const canDelete = onDelete && log.sync !== "sent";
   return (
-    <li className="glass rounded-3xl p-3 flex items-center gap-3">
+    <li className={"glass rounded-3xl p-3 flex items-center gap-3 " + (log.status === "rejected" ? "opacity-70" : "")}>
       {log.photo
         ? <img src={log.photo} alt={t.label + " pickup photo"} className="w-14 h-14 rounded-2xl object-cover shrink-0" />
         : <TypeBadge type={log.type} size={56} />}
       <div className="min-w-0 flex-1">
         <div className="font-bold text-base">{t.label}</div>
         <div className="text-sm text-[color:var(--ink-soft)]">{dayLabel(log.ts)} · {timeStr(log.ts)}</div>
+        {log.sync && <div className="mt-1"><StatusPill log={log} /></div>}
+        {log.status === "rejected" && log.reason && (
+          <div className="text-xs text-red-700 mt-1">{log.reason}</div>
+        )}
       </div>
-      <div className="font-display font-extrabold text-xl tnum">
+      <div className={"font-display font-extrabold text-xl tnum " + (log.status === "rejected" ? "line-through" : "")}>
         {kg(log.weight)}<span className="text-sm font-semibold"> kg</span>
       </div>
-      {onDelete && (confirm
+      {canDelete && (confirm
         ? <button className="press h-12 px-3 rounded-2xl bg-red-600 text-white font-bold text-sm" onClick={() => onDelete(log.id)}>Delete</button>
         : <button className="press w-12 h-12 grid place-items-center rounded-2xl text-[color:var(--ink-soft)]"
             aria-label="Delete pickup"
@@ -86,6 +111,31 @@ export function LogRow({ log, onDelete }) {
             <Icon name="X" size={22} />
           </button>)}
     </li>
+  );
+}
+
+// shown on Home when pickups are waiting to upload or the connection failed
+export function SyncBanner({ cloud }) {
+  if (!cloud || (!cloud.queued && !cloud.sync.error)) return null;
+  const offline = cloud.sync.code === "network";
+  return (
+    <section className="glass rounded-3xl p-3 mb-4 flex items-center gap-3">
+      <span className="w-11 h-11 rounded-2xl grid place-items-center bg-amber-500/15 text-amber-700 shrink-0">
+        <Icon name={cloud.sync.busy ? "CloudUpload" : offline ? "CloudOff" : "Clock"} size={22} />
+      </span>
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="font-bold">
+          {cloud.sync.busy ? "Uploading…" : cloud.queued === 1 ? "1 pickup waiting to upload" : `${cloud.queued} pickups waiting to upload`}
+        </div>
+        <div className="text-[color:var(--ink-soft)]">
+          {cloud.sync.error || "Saved on this phone. It uploads automatically when you have signal."}
+        </div>
+      </div>
+      <button className="press w-12 h-12 rounded-full grid place-items-center text-[color:var(--leaf-deep)] shrink-0"
+        aria-label="Try uploading now" disabled={cloud.sync.busy} onClick={cloud.syncNow}>
+        <Icon name="RefreshCw" size={22} className={cloud.sync.busy ? "animate-spin" : ""} />
+      </button>
+    </section>
   );
 }
 

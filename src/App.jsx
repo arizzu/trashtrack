@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react";
 import { Nav, Success } from "./components.jsx";
 import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
+import { cloudEnabled } from "./config.js";
+import { useCloud } from "./cloud.js";
 import Home from "./screens/Home.jsx";
 import History from "./screens/History.jsx";
 import Add from "./screens/Add.jsx";
 import Event from "./screens/Event.jsx";
 import Profile from "./screens/Profile.jsx";
+import SignIn from "./screens/SignIn.jsx";
 
 const TABS = ["home", "history", "add", "event", "profile"];
 const fromHash = () => {
   const h = (location.hash || "").slice(1);
   return TABS.includes(h) ? h : "home";
 };
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 
 export default function App() {
   const [tab, setTab] = useState(fromHash);
@@ -19,6 +23,7 @@ export default function App() {
   const [settings, setSettings] = useStored("tt.settings", DEFAULT_SETTINGS);
   const [event, setEvent] = useStored("tt.event", null);
   const [saved, setSaved] = useState(null);
+  const cloud = useCloud({ logs, setLogs, settings });
 
   const go = (t) => {
     setTab(t);
@@ -42,22 +47,51 @@ export default function App() {
   }, []);
 
   const save = (entry) => {
-    const log = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), ...entry };
+    const log = {
+      id: newId(), ts: Date.now(), ...entry,
+      eventCode: event?.code || "",
+      ...(cloudEnabled ? { sync: "queued", status: "pending" } : {}),
+    };
     setLogs((l) => [log, ...l]);
     setSaved(log);
     setTimeout(() => haptic([14, 70, 28]), 120); // double "success" buzz after the tap tick
     setTimeout(() => { setSaved(null); go("home"); }, 1500);
+    if (cloudEnabled) setTimeout(cloud.upload, 1700); // after the new log is in state
   };
 
+  const signOut = () => {
+    cloud.setSession(null);
+    setLogs([]);
+    setEvent(null);
+    setSettings(DEFAULT_SETTINGS);
+    go("home");
+  };
+
+  if (cloudEnabled && !cloud.session) {
+    return (
+      <>
+        <div className="bg-blobs" aria-hidden="true"><span /><span /><span /><span /></div>
+        <SignIn error={cloud.sync.code === "blocked" ? cloud.sync.error : ""}
+          onSignedIn={(s) => {
+            cloud.setSession(s);
+            setSettings((st) => ({ ...st, name: s.name || st.name }));
+          }} />
+      </>
+    );
+  }
+
+  // local deletes are only for pickups that haven't reached the admins yet
+  const onDelete = (id) => setLogs((l) => l.filter((x) => x.id !== id || x.sync === "sent"));
+
   let screen;
-  if (tab === "history") screen = <History logs={logs} go={go} onDelete={(id) => setLogs((l) => l.filter((x) => x.id !== id))} />;
+  if (tab === "history") screen = <History logs={logs} go={go} onDelete={onDelete} />;
   else if (tab === "add") screen = <Add onSave={save} />;
   else if (tab === "event") screen = <Event logs={logs} settings={settings} event={event} setEvent={setEvent} />;
   else if (tab === "profile") screen = (
-    <Profile logs={logs} settings={settings} setSettings={setSettings}
+    <Profile logs={logs} settings={settings} setSettings={setSettings} cloud={cloud} onSignOut={signOut}
       onReset={() => { setLogs([]); setEvent(null); setSettings(DEFAULT_SETTINGS); }} />
   );
-  else screen = <Home logs={logs} settings={settings} go={go} />;
+  else screen = <Home logs={logs} settings={settings} go={go} cloud={cloud} />;
 
   return (
     <>
