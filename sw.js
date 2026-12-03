@@ -1,5 +1,5 @@
 /* TrashTrack service worker: caches the app shell + CDN libraries so it opens offline. */
-const CACHE = "trashtrack-v1";
+const CACHE = "trashtrack-v2";
 const SHELL = [
   "./",
   "./index.html",

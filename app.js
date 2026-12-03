@@ -251,14 +251,15 @@
 
   function Add({ onSave }) {
     const [type, setType] = useState(null);
-    const [weight, setWeight] = useState(1);
+    const [weight, setWeight] = useState(0.5);
     const [photo, setPhoto] = useState(null);
     const [busy, setBusy] = useState(false);
     const fileRef = useRef(null);
     const step = (d) => setWeight((w) => Math.max(0, Math.min(500, Math.round(((Number(w) || 0) + d) * 10) / 10)));
     const minus = useHold(() => step(-0.1));
     const plus = useHold(() => step(0.1));
-    const canSave = type && Number(weight) > 0 && !busy;
+    const canSave = type && Number(weight) > 0 && photo && !busy;
+    const missing = [!type && "a trash type", !(Number(weight) > 0) && "a weight", !photo && "a photo"].filter(Boolean);
 
     async function onPhoto(e) {
       const f = e.target.files && e.target.files[0];
@@ -301,7 +302,7 @@
           </button>
         </div>
 
-        <h2 className="font-bold text-sm uppercase tracking-wider text-[color:var(--ink-soft)] mt-7 mb-3">3 · Photo <span className="normal-case tracking-normal font-medium">(optional)</span></h2>
+        <h2 className="font-bold text-sm uppercase tracking-wider text-[color:var(--ink-soft)] mt-7 mb-3">3 · Photo</h2>
         <input ref=${fileRef} id="photo" type="file" accept="image/*" capture="environment" className="hidden" onChange=${onPhoto} />
         ${photo
           ? html`<div className="relative pop-in">
@@ -319,7 +320,8 @@
           disabled=${!canSave} onClick=${() => onSave({ type, weight: Math.round(Number(weight) * 10) / 10, photo })}>
           <${Icon} name="Check" size=${30} stroke=${3} /> Save
         </button>
-        ${!type && html`<p className="text-center text-sm text-[color:var(--ink-soft)] mt-3">Pick a trash type to save.</p>`}
+        ${missing.length > 0 && !busy && html`<p className="text-center text-sm text-[color:var(--ink-soft)] mt-3">
+          Add ${missing.length > 1 ? missing.slice(0, -1).join(", ") + " and " + missing[missing.length - 1] : missing[0]} to save.</p>`}
       </div>`;
   }
 
