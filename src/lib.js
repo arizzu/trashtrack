@@ -70,6 +70,40 @@ export function compressPhoto(file) {
   });
 }
 
+/* ---------- haptics ----------
+   Android: the Vibration API.
+   iPhone: Safari has no Vibration API, but toggling a hidden <input switch>
+   (Safari 18+) plays the system haptic tick, so we click one off-screen. */
+let iosSwitch = null;
+const isIOS = () =>
+  /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+function iosTick() {
+  if (!iosSwitch) {
+    const label = document.createElement("label");
+    label.setAttribute("aria-hidden", "true");
+    label.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    input.tabIndex = -1;
+    label.appendChild(input);
+    document.body.appendChild(label);
+    iosSwitch = label;
+  }
+  iosSwitch.click();
+}
+
+// pattern: a number (ms) or an array like [12, 60, 24]
+export function haptic(pattern = 10) {
+  try {
+    if (typeof navigator.vibrate === "function") navigator.vibrate(pattern);
+    else if (isIOS()) iosTick();
+  } catch {
+    /* haptics unavailable */
+  }
+}
+
 // hold-to-repeat for +/- buttons (handy with gloves)
 export function useHold(fn) {
   const timer = useRef(null);
@@ -85,6 +119,7 @@ export function useHold(fn) {
     let delay = 380;
     const loop = () => {
       fnRef.current();
+      haptic(6); // a light tick for every repeated step (the first tap is covered by the click haptic)
       delay = Math.max(60, delay * 0.8);
       timer.current = setTimeout(loop, delay);
     };

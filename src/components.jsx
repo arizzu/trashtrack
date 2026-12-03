@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera, Check, Circle, Copy, CupSoda, Cylinder, History, House, Loader, LogIn, Minus, Newspaper, Plus,
   Settings, Smartphone, Sparkles, Sprout, Trash2, User, Users, Wine, X,
 } from "lucide-react";
-import { kg, typeOf, dayLabel, timeStr, useHold } from "./lib.js";
+import { kg, typeOf, dayLabel, timeStr, useHold, haptic } from "./lib.js";
 
 const ICONS = {
   Camera, Check, Circle, Copy, CupSoda, Cylinder, History, House, Loader, LogIn, Minus, Newspaper, Plus,
@@ -165,26 +165,120 @@ const TABS = [
   { id: "profile", label: "Profile", icon: "User" },
 ];
 
+const BAR_PAD = 5; // matches .tabbar padding
+const DRAG_START = 6; // px of sideways movement before a press becomes a drag
+
+/* Drag the glass lens left and right across the tabs like iOS 26:
+   it lifts into a magnifying bubble, stretches with your speed, magnifies the
+   icon under it, ticks a haptic as it crosses each tab, and snaps on release. */
 export function Nav({ tab, go }) {
+  const barRef = useRef(null);
+  const g = useRef(null); // live gesture data (no re-render needed)
   const [pressing, setPressing] = useState(false);
+  const [drag, setDrag] = useState(null); // { x, stretch } while dragging
   const idx = TABS.findIndex((t) => t.id === tab);
-  const release = () => setPressing(false);
+
+  const geometry = () => {
+    const r = barRef.current.getBoundingClientRect();
+    const lensW = (r.width - BAR_PAD * 2) / TABS.length;
+    return { left: r.left + BAR_PAD, lensW, maxX: lensW * (TABS.length - 1) };
+  };
+  const nearest = (x, lensW) => Math.max(0, Math.min(TABS.length - 1, Math.round(x / lensW)));
+
+  const onPointerDown = (e) => {
+    if (e.button > 0) return;
+    setPressing(true);
+    g.current = { id: e.pointerId, startX: e.clientX, lastX: e.clientX, lastT: performance.now(), dragging: false, hover: idx };
+  };
+
+  const onPointerMove = (e) => {
+    const s = g.current;
+    if (!s || s.id !== e.pointerId) return;
+    if (!s.dragging) {
+      if (Math.abs(e.clientX - s.startX) < DRAG_START) return;
+      s.dragging = true;
+      barRef.current.setPointerCapture(e.pointerId); // keep the drag even if the finger leaves the bar
+    }
+    const { left, lensW, maxX } = geometry();
+    const x = Math.max(0, Math.min(maxX, e.clientX - left - lensW / 2));
+    const now = performance.now();
+    const v = (e.clientX - s.lastX) / Math.max(1, now - s.lastT); // px per ms
+    s.lastX = e.clientX;
+    s.lastT = now;
+    const stretch = Math.min(0.28, Math.abs(v) * 0.18); // faster drag = more liquid stretch
+    s.x = x;
+    const hover = nearest(x, lensW);
+    if (hover !== s.hover) {
+      s.hover = hover;
+      haptic(8); // tick as the lens crosses into another tab
+    }
+    setDrag({ x, stretch });
+  };
+
+  const onPointerUp = (e) => {
+    const s = g.current;
+    g.current = null;
+    setPressing(false);
+    if (!s || !s.dragging) return; // a plain tap: the tab's own onClick handles it
+    const { lensW } = geometry();
+    const target = TABS[nearest(s.x ?? 0, lensW)].id;
+    setDrag(null);
+    // pointer capture makes the release land on the bar, so no extra button click fires
+    e.preventDefault();
+    if (target !== tab) go(target);
+  };
+
+  const cancel = () => {
+    g.current = null;
+    setPressing(false);
+    setDrag(null);
+  };
+
+  // where the lens is (in px from the left), for magnifying the icons under it
+  let lensStyle;
+  let lensCenter = null;
+  let lensW = 0;
+  if (barRef.current) lensW = geometry().lensW;
+  if (drag) {
+    const sx = 1.12 + drag.stretch;
+    const sy = 1.12 - drag.stretch * 0.55;
+    lensStyle = { transform: `translateX(${drag.x}px) scale(${sx}, ${sy})`, opacity: 1 };
+    lensCenter = drag.x + lensW / 2;
+  } else {
+    lensStyle = {
+      transform: `translateX(${Math.max(idx, 0) * 100}%) scale(${idx < 0 ? 0.6 : pressing ? 1.1 : 1})`,
+      opacity: idx < 0 ? 0 : 1,
+    };
+  }
+
   return (
     <nav className="tabbar-wrap" aria-label="Main">
       <div className="tabbar-row">
-        <div className={"lg-bar tabbar" + (pressing ? " pressing" : "")}
-          onPointerDown={() => setPressing(true)} onPointerUp={release} onPointerLeave={release} onPointerCancel={release}>
-          <span className="tab-lens" aria-hidden="true" style={{
-            transform: `translateX(${Math.max(idx, 0) * 100}%) scale(${idx < 0 ? 0.6 : pressing ? 1.1 : 1})`,
-            opacity: idx < 0 ? 0 : 1,
-          }} />
-          {TABS.map((t) => (
-            <button key={t.id} className={"tab" + (tab === t.id ? " active" : "")}
-              aria-current={tab === t.id ? "page" : undefined} onClick={() => go(t.id)}>
-              <Icon name={t.icon} size={25} stroke={tab === t.id ? 2.4 : 2} />
-              {t.label}
-            </button>
-          ))}
+        <div ref={barRef}
+          className={"lg-bar tabbar" + (pressing ? " pressing" : "") + (drag ? " dragging" : "")}
+          onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+          onPointerCancel={cancel}
+          onPointerLeave={() => !g.current?.dragging && setPressing(false)}>
+          <span className="tab-lens" aria-hidden="true" style={lensStyle} />
+          {TABS.map((t, i) => {
+            // icons swell as the lens passes over them, like looking through a drop of water
+            let mag = 1;
+            let lit = tab === t.id;
+            if (lensCenter !== null) {
+              const d = Math.abs(lensCenter - (i * lensW + lensW / 2)) / lensW;
+              mag = 1 + 0.22 * Math.max(0, 1 - d);
+              lit = d < 0.5;
+            }
+            return (
+              <button key={t.id} className={"tab" + (lit ? " active" : "")}
+                aria-current={tab === t.id ? "page" : undefined} onClick={() => go(t.id)}>
+                <span className="tab-mag" style={lensCenter !== null ? { transform: `scale(${mag})` } : undefined}>
+                  <Icon name={t.icon} size={25} stroke={lit ? 2.4 : 2} />
+                  {t.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
         <button className={"tab-fab " + (tab === "add" ? "btn-primary active" : "lg-bar")}
           aria-label="Log pickup" aria-current={tab === "add" ? "page" : undefined} onClick={() => go("add")}>

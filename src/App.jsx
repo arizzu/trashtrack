@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Nav, Success } from "./components.jsx";
-import { useStored, DEFAULT_SETTINGS } from "./lib.js";
+import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
 import Home from "./screens/Home.jsx";
 import History from "./screens/History.jsx";
 import Add from "./screens/Add.jsx";
@@ -26,6 +26,15 @@ export default function App() {
     window.scrollTo(0, 0);
   };
 
+  // every button tap gives a short haptic tick
+  useEffect(() => {
+    const onClick = (e) => {
+      if (e.target instanceof Element && e.target.closest("button")) haptic(10);
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, []);
+
   useEffect(() => {
     const f = () => setTab(fromHash());
     window.addEventListener("hashchange", f);
@@ -36,7 +45,7 @@ export default function App() {
     const log = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), ...entry };
     setLogs((l) => [log, ...l]);
     setSaved(log);
-    try { navigator.vibrate?.(30); } catch { /* ignore */ }
+    setTimeout(() => haptic([14, 70, 28]), 120); // double "success" buzz after the tap tick
     setTimeout(() => { setSaved(null); go("home"); }, 1500);
   };
 
