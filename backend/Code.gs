@@ -16,7 +16,7 @@
 // ---------------------------------------------------------------------------
 const CONFIG = {
   // OAuth client ID from Google Cloud Console (SETUP.md step 3)
-  CLIENT_ID: 'PASTE_YOUR_CLIENT_ID.apps.googleusercontent.com',
+  CLIENT_ID: '828850197030-jfrkf8jhaeptbh6t5700d3407ffc5k7g.apps.googleusercontent.com',
   PHOTO_FOLDER_NAME: 'TrashTrack Photos',
   MAX_KG: 25,               // flag a single pickup heavier than this
   MAX_PER_HOUR: 10,         // flag when one person logs more than this in an hour
