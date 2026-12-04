@@ -25,6 +25,13 @@ export default function App() {
   const [saved, setSaved] = useState(null);
   const cloud = useCloud({ logs, setLogs, settings });
 
+  // older versions could set the name to the person's email, which then showed on leaderboards
+  useEffect(() => {
+    if (!String(settings.name).includes("@")) return;
+    const fromGoogle = cloud.session?.name && !cloud.session.name.includes("@") ? cloud.session.name : "";
+    setSettings((st) => ({ ...st, name: fromGoogle || st.name.split("@")[0] || DEFAULT_SETTINGS.name }));
+  }, [settings.name, cloud.session, setSettings]);
+
   const go = (t) => {
     setTab(t);
     try { history.replaceState(null, "", "#" + t); } catch { /* ignore */ }

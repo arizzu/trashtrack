@@ -55,7 +55,7 @@ const P_DATA_COLS = P.Thumb - 1;
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 4;
+const VERSION = 5;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -92,7 +92,13 @@ const ACTIONS = {
 // ---------------------------------------------------------------------------
 function signIn_(b) {
   const info = verifyGoogleToken_(b.credential);
-  const user = upsertUser_(info.email, info.name || b.name || info.email);
+  const googleName = String(info.name || info.given_name || '').trim();
+  const user = upsertUser_(info.email, displayName_(googleName, info.email));
+  // earlier versions saved the email as the name when Google sent none: replace it with a real one
+  if (googleName && String(user.name).indexOf('@') >= 0) {
+    sheet_('Users', U_HEADERS).getRange(user.row, 2).setValue(googleName);
+    user.name = googleName;
+  }
   if (user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
 
   const props = PropertiesService.getScriptProperties();
@@ -125,7 +131,10 @@ function requireUser_(b) {
   }
   const user = findUser_(s.email);
   if (user && user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
-  return { email: s.email, name: (b.name && String(b.name).slice(0, 60)) || (user && user.name) || s.email };
+  // b.userName: the name the person set in the app. (Older apps sent it as b.name on submit only;
+  // on createEvent b.name is the EVENT name, so it must never be used as the person's name.)
+  const given = String(b.userName || (b.action === 'submit' ? b.name : '') || '').trim().slice(0, 60);
+  return { email: s.email, name: given || (user && user.name) || displayName_('', s.email) };
 }
 
 function pruneSessions_(props) {
@@ -321,6 +330,7 @@ function eventStats_(b) {
     psh.getRange(2, 1, psh.getLastRow() - 1, P_DATA_COLS).getValues().forEach((r) => {
       if (r[P.Event - 1] !== code) return;
       const m = members[r[P.Email - 1]] || (members[r[P.Email - 1]] = { name: r[P.Name - 1], kg: 0, pendingKg: 0 });
+      if (r[P.Name - 1]) m.name = r[P.Name - 1]; // the name on their latest pickup is the most current
       const st = r[P.Status - 1];
       if (st === 'Approved') m.kg += Number(r[P.WeightKg - 1]) || 0;
       else if (st === 'Pending' || st === '') m.pendingKg += Number(r[P.WeightKg - 1]) || 0;
@@ -330,16 +340,17 @@ function eventStats_(b) {
   const list = Object.keys(members).map((email) => {
     const m = members[email];
     total += m.kg; pending += m.pendingKg;
-    return { name: m.name, kg: round1_(m.kg), pendingKg: round1_(m.pendingKg), me: email === u.email };
+    return { name: displayName_(m.name, email), kg: round1_(m.kg), pendingKg: round1_(m.pendingKg), me: email === u.email };
   }).sort((a, b2) => b2.kg - a.kg);
   return { event: ev, total: round1_(total), pending: round1_(pending), members: list };
 }
 
 function addMember_(code, u) {
   const sh = sheet_('Members', M_HEADERS);
-  const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues() : [];
-  if (rows.some((r) => r[0] === code && r[1] === u.email)) return;
-  sh.appendRow([code, u.email, u.name, new Date()]);
+  const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues() : [];
+  const i = rows.findIndex((r) => r[0] === code && r[1] === u.email);
+  if (i < 0) sh.appendRow([code, u.email, u.name, new Date()]);
+  else if (rows[i][2] !== u.name) sh.getRange(i + 2, 3).setValue(u.name); // rejoining updates the name
 }
 
 function findEvent_(code) {
@@ -499,6 +510,14 @@ function randomCode_() {
   let c = '';
   for (let i = 0; i < 6; i++) c += abc[Math.floor(Math.random() * abc.length)];
   return c;
+}
+
+// a name that is safe to show other people: never a full email address
+function displayName_(name, email) {
+  const n = String(name || '').trim();
+  if (n && n.indexOf('@') < 0) return n;
+  const local = String(n || email || '').split('@')[0];
+  return local || 'Member';
 }
 
 function formatAge_(h) { return h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days'; }

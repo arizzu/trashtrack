@@ -59,6 +59,8 @@ export default function Event({ logs, settings, event, setEvent }) {
       const out = await api("eventStats", { code: event.code });
       setStats(out);
       setError("");
+      // organisers may rename the event in the Sheet
+      if (out.event && out.event.name !== event.name) setEvent((e) => (e ? { ...e, name: out.event.name } : e));
     } catch (err) {
       setError(err.message);
       if (err.code === "notfound") setEvent(null);
@@ -73,7 +75,7 @@ export default function Event({ logs, settings, event, setEvent }) {
     if (!cloudEnabled) return setEvent({ code, name: "", joinedAt: Date.now() });
     setBusy(true); setError("");
     try {
-      const out = await api("joinEvent", { code });
+      const out = await api("joinEvent", { code, userName: settings.name });
       setEvent({ ...out.event, joinedAt: Date.now() });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
@@ -81,7 +83,7 @@ export default function Event({ logs, settings, event, setEvent }) {
     if (!cloudEnabled) return setEvent({ code: newCode(), name: "", joinedAt: Date.now(), host: true });
     setBusy(true); setError("");
     try {
-      const out = await api("createEvent", { name });
+      const out = await api("createEvent", { name, userName: settings.name });
       setEvent({ ...out.event, joinedAt: Date.now(), host: true });
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };

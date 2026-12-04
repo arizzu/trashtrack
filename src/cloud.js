@@ -36,7 +36,7 @@ export function useCloud({ logs, setLogs, settings }) {
       const queue = logsRef.current.filter((l) => l.sync === "queued").sort((a, b) => a.ts - b.ts);
       for (const l of queue) {
         const out = await api("submit", {
-          name: nameRef.current,
+          userName: nameRef.current,
           pickup: { id: l.id, type: l.type, weight: l.weight, photo: l.photo, thumb: l.thumb, hash: l.hash,
             takenAt: l.takenAt, loggedAt: l.ts, eventCode: l.eventCode },
         });
