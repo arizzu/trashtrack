@@ -48,12 +48,14 @@ const P = P_HEADERS.reduce((o, h, i) => {
   o[key] = i + 1;
   return o;
 }, {});
+// columns read on every request: everything before the large Thumb column, which is read only when needed
+const P_DATA_COLS = P.Thumb - 1;
 
 // ---------------------------------------------------------------------------
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 3;
+const VERSION = 4;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -156,7 +158,7 @@ function submit_(b) {
   lock.waitLock(25000);
   try {
     const sh = sheet_('Pickups', P_HEADERS);
-    const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues() : [];
+    const rows = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, P_DATA_COLS).getValues() : [];
 
     // same pickup sent twice (e.g. retry after a dropped connection): answer with the existing row
     for (let i = 0; i < rows.length; i++) {
@@ -233,12 +235,24 @@ function mine_(b) {
   const u = requireUser_(b);
   const sh = sheet_('Pickups', P_HEADERS);
   if (sh.getLastRow() < 2) return { items: [], complete: true };
-  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues();
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_DATA_COLS).getValues();
   const want = {};
   (Array.isArray(b.thumbsFor) ? b.thumbsFor.slice(0, 200) : []).forEach((id) => { want[id] = true; });
+  // thumbnails only for the rows asked for: nearby rows are read together, distant ones separately
+  const wantRows = [];
+  rows.forEach((r, i) => { if (want[r[P.ID - 1]] && r[P.Email - 1] === u.email) wantRows.push(i); });
+  const thumbs = {};
+  for (let k = 0; k < wantRows.length;) {
+    let end = k;
+    while (end + 1 < wantRows.length && wantRows[end + 1] - wantRows[end] <= 20) end++;
+    const first = wantRows[k];
+    const col = sh.getRange(first + 2, P.Thumb, wantRows[end] - first + 1, 1).getValues();
+    for (let j = k; j <= end; j++) thumbs[wantRows[j]] = String(col[wantRows[j] - first][0] || '');
+    k = end + 1;
+  }
   let fromDrive = 0;
   const items = [];
-  rows.forEach((r) => {
+  rows.forEach((r, i) => {
     if (r[P.Email - 1] !== u.email || !r[P.ID - 1]) return;
     const logged = r[P.LoggedAt - 1];
     const item = Object.assign({
@@ -250,7 +264,7 @@ function mine_(b) {
       flags: String(r[P.Flags - 1] || '').split(/\n/).filter(String),
     }, appStatus_(r[P.Status - 1], r[P.Reason - 1]));
     if (want[item.id]) {
-      item.thumb = String(r[P.Thumb - 1] || '');
+      item.thumb = thumbs[i] || '';
       // pickups from before the Thumb column: send the Drive photo (the phone shrinks it), a few per call
       if (!item.thumb && r[P.PhotoFileID - 1] && fromDrive < 25) {
         try {
@@ -304,7 +318,7 @@ function eventStats_(b) {
   }
   const psh = sheet_('Pickups', P_HEADERS);
   if (psh.getLastRow() > 1) {
-    psh.getRange(2, 1, psh.getLastRow() - 1, P_HEADERS.length).getValues().forEach((r) => {
+    psh.getRange(2, 1, psh.getLastRow() - 1, P_DATA_COLS).getValues().forEach((r) => {
       if (r[P.Event - 1] !== code) return;
       const m = members[r[P.Email - 1]] || (members[r[P.Email - 1]] = { name: r[P.Name - 1], kg: 0, pendingKg: 0 });
       const st = r[P.Status - 1];
@@ -418,7 +432,7 @@ function setup() {
 function trashRejectedPhotos() {
   const sh = sheet_('Pickups', P_HEADERS);
   if (sh.getLastRow() < 2) return;
-  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_HEADERS.length).getValues();
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_DATA_COLS).getValues();
   let n = 0;
   rows.forEach((r, i) => {
     const id = r[P.PhotoFileID - 1];
