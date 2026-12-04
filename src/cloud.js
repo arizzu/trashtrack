@@ -11,6 +11,7 @@ export function useCloud({ logs, setLogs, settings }) {
   const [session, setSessionState] = useState(readSession);
   const [sync, setSync] = useState({ busy: false, error: "", code: "" });
   const [restoring, setRestoring] = useState(false);
+  const [outdated, setOutdated] = useState(false);
   const running = useRef(false);
   const pulling = useRef(false);
   const noPhoto = useRef(new Set()); // restored pickups whose photo is gone, so we stop asking
@@ -59,7 +60,9 @@ export function useCloud({ logs, setLogs, settings }) {
     pulling.current = true;
     setRestoring(logsRef.current.length === 0);
     try {
-      const { items, complete } = await api("mine");
+      const { items, complete, version } = await api("mine");
+      // an old script only sends review statuses, so history can't be rebuilt from it
+      setOutdated(!complete || !(version >= 3));
       const byId = new Map(items.map((i) => [i.id, i]));
       setLogs((all) => {
         let changed = false;
@@ -101,6 +104,7 @@ export function useCloud({ logs, setLogs, settings }) {
       }
     } catch (err) {
       if (err.code === "auth" || err.code === "blocked") handleError(err);
+      else console.warn("Could not load pickups from the Sheet:", err.message);
     } finally {
       pulling.current = false;
       setRestoring(false);
@@ -120,5 +124,5 @@ export function useCloud({ logs, setLogs, settings }) {
   }, [session, syncNow, upload, refreshStatuses]);
 
   const queued = logs.filter((l) => l.sync === "queued").length;
-  return { session, setSession, sync, queued, upload, syncNow, restoring };
+  return { session, setSession, sync, queued, upload, syncNow, restoring, outdated };
 }

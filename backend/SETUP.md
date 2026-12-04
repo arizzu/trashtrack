@@ -107,5 +107,13 @@ Thresholds such as 25 kg or 6 hours are in the `CONFIG` block at the top of `Cod
 
 ## Updating the script later
 
-After editing `Code.gs`: **Deploy → Manage deployments → pencil icon → Version: New version → Deploy**.
-The web app URL stays the same.
+After pasting a new `Code.gs`:
+
+1. Press **Ctrl + S**. Saving alone does **not** change what the app talks to.
+2. **Deploy → Manage deployments**, select the existing deployment, click the **pencil icon**.
+3. **Version** dropdown → **New version** → **Deploy**.
+
+Don't use **Deploy → New deployment**: it creates a second URL, and the app keeps using the old one.
+
+To check, open the web app URL (ends in `/exec`) in a browser. It shows `"version":3` (or higher)
+when the new script is live. If the app shows "History can't be restored yet", the old script is still running.

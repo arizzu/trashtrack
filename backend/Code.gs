@@ -52,8 +52,11 @@ const P = P_HEADERS.reduce((o, h, i) => {
 // ---------------------------------------------------------------------------
 // Web app entry points
 // ---------------------------------------------------------------------------
+// bump when the app needs new script features; the app warns when the deployed script is older
+const VERSION = 3;
+
 function doGet() {
-  return json_({ ok: true, app: 'TrashTrack', message: 'Backend is running.' });
+  return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
 }
 
 function doPost(e) {
@@ -66,7 +69,7 @@ function doPost(e) {
   const fn = ACTIONS[body.action];
   if (!fn) return json_({ ok: false, error: 'Unknown action' });
   try {
-    return json_(Object.assign({ ok: true }, fn(body)));
+    return json_(Object.assign({ ok: true, version: VERSION }, fn(body)));
   } catch (err) {
     console.error(body.action, err);
     return json_({ ok: false, error: String(err.message || err), code: err.code || 'error' });

@@ -117,6 +117,17 @@ export function LogRow({ log, onDelete }) {
 
 // shown on Home when pickups are waiting to upload or the connection failed
 export function SyncBanner({ cloud }) {
+  if (cloud?.outdated && !cloud.queued && !cloud.sync.error) return (
+    <section className="glass rounded-3xl p-3 mb-4 flex items-center gap-3">
+      <span className="w-11 h-11 rounded-2xl grid place-items-center bg-amber-500/15 text-amber-700 shrink-0">
+        <Icon name="CloudOff" size={22} />
+      </span>
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="font-bold">History can't be restored yet</div>
+        <div className="text-[color:var(--ink-soft)]">The organisers' Google script is an old version. Uploads still work.</div>
+      </div>
+    </section>
+  );
   if (!cloud || (!cloud.queued && !cloud.sync.error)) return null;
   const offline = cloud.sync.code === "network";
   return (
