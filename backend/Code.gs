@@ -20,6 +20,7 @@ const CONFIG = {
   PHOTO_FOLDER_NAME: 'TrashTrack Photos',
   MAX_KG: 25,               // flag a single pickup heavier than this
   MAX_PER_HOUR: 10,         // flag when one person logs more than this in an hour
+  HARD_LIMIT_PER_HOUR: 20,  // refuse uploads past this many per person per hour (they upload later)
   MAX_PHOTO_AGE_HOURS: 6,   // flag photos taken longer ago than this
   DUP_DISTANCE: 6,          // photo fingerprints this close (0–64) count as the same photo
   SESSION_DAYS: 30,         // how long a sign-in lasts on a phone
@@ -55,7 +56,7 @@ const P_DATA_COLS = P.Thumb - 1;
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 5;
+const VERSION = 6;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -80,6 +81,7 @@ function doPost(e) {
 
 const ACTIONS = {
   signIn: signIn_,
+  signOut: signOut_,
   submit: submit_,
   mine: mine_,
   createEvent: createEvent_,
@@ -92,7 +94,7 @@ const ACTIONS = {
 // ---------------------------------------------------------------------------
 function signIn_(b) {
   const info = verifyGoogleToken_(b.credential);
-  const googleName = String(info.name || info.given_name || '').trim();
+  const googleName = safeText_(info.name || info.given_name, 60);
   const user = upsertUser_(info.email, displayName_(googleName, info.email));
   // earlier versions saved the email as the name when Google sent none: replace it with a real one
   if (googleName && String(user.name).indexOf('@') >= 0) {
@@ -120,6 +122,14 @@ function verifyGoogleToken_(credential) {
   return info;
 }
 
+// ends this phone's session on the server too, so the token can't be reused
+function signOut_(b) {
+  if (typeof b.session === 'string' && /^[0-9a-f]{64}$/.test(b.session)) {
+    PropertiesService.getScriptProperties().deleteProperty('s_' + b.session);
+  }
+  return {};
+}
+
 function requireUser_(b) {
   const props = PropertiesService.getScriptProperties();
   const raw = b.session && props.getProperty('s_' + b.session);
@@ -133,8 +143,8 @@ function requireUser_(b) {
   if (user && user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
   // b.userName: the name the person set in the app. (Older apps sent it as b.name on submit only;
   // on createEvent b.name is the EVENT name, so it must never be used as the person's name.)
-  const given = String(b.userName || (b.action === 'submit' ? b.name : '') || '').trim().slice(0, 60);
-  return { email: s.email, name: given || (user && user.name) || displayName_('', s.email) };
+  const given = safeText_(b.userName || (b.action === 'submit' ? b.name : ''), 60);
+  return { email: s.email, name: given || safeText_(user && user.name, 60) || displayName_('', s.email) };
 }
 
 function pruneSessions_(props) {
@@ -161,7 +171,7 @@ function submit_(b) {
   const loggedAt = Number(p.loggedAt) > 0 ? new Date(Number(p.loggedAt)) : new Date();
   const takenAt = Number(p.takenAt) > 0 ? new Date(Number(p.takenAt)) : null;
   const hash = /^[0-9a-f]{16}$/.test(p.hash || '') ? p.hash : '';
-  const eventCode = /^[A-Z0-9]{4,8}$/.test(p.eventCode || '') ? p.eventCode : '';
+  let eventCode = /^[A-Z0-9]{4,8}$/.test(p.eventCode || '') ? p.eventCode : '';
 
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -174,8 +184,22 @@ function submit_(b) {
       if (rows[i][P.ID - 1] === p.id) return Object.assign({ id: p.id }, appStatus_(rows[i][P.Status - 1], rows[i][P.Reason - 1]));
     }
 
+    // hard limit, checked before anything is saved: nothing goes to Drive or the Sheet past it.
+    // The phone keeps the pickup queued and retries, so honest users only wait.
+    const uploads = recentUploads_(u.email);
+    if (uploads.length >= CONFIG.HARD_LIMIT_PER_HOUR) {
+      throw err_('You\'ve uploaded ' + CONFIG.HARD_LIMIT_PER_HOUR + ' pickups in the last hour. ' +
+        'The rest are saved on your phone and will upload automatically later.', 'ratelimit');
+    }
+
     const flags = [];
     if (weight > CONFIG.MAX_KG) flags.push('Heavy: over ' + CONFIG.MAX_KG + ' kg');
+
+    // only members count toward an event: anyone else's pickup is saved without the event
+    if (eventCode && !isMember_(eventCode, u.email)) {
+      flags.push('Not a member of event ' + eventCode + ' (left out of its totals)');
+      eventCode = '';
+    }
 
     const hourAgo = Date.now() - 36e5;
     const recent = rows.filter((r) => r[P.Email - 1] === u.email && new Date(r[P.LoggedAt - 1]).getTime() > hourAgo).length;
@@ -212,6 +236,7 @@ function submit_(b) {
     const row = [p.id, loggedAt, u.email, u.name, cap_(p.type), weight, '', '', takenAt || '',
       flags.join('\n'), 'Pending', '', '', '', eventCode, hash, file.getId(), smallThumb_(p.thumb)];
     sh.appendRow(row);
+    recordUpload_(u.email, uploads);
     const r = sh.getLastRow();
     sh.getRange(r, P.PhotoLink).setFormula('=HYPERLINK("' + file.getUrl() + '","Open photo")');
     putThumbnail_(sh, r, p.thumb);
@@ -297,7 +322,7 @@ function createEvent_(b) {
   const existing = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => r[0]) : [];
   let code;
   do code = randomCode_(); while (existing.indexOf(code) >= 0);
-  const name = String(b.name || '').trim().slice(0, 60) || (u.name + "'s clean-up");
+  const name = safeText_(b.name, 60) || (u.name + "'s clean-up");
   sh.appendRow([code, name, u.email, new Date()]);
   addMember_(code, u);
   return { event: { code: code, name: name } };
@@ -329,7 +354,8 @@ function eventStats_(b) {
   if (psh.getLastRow() > 1) {
     psh.getRange(2, 1, psh.getLastRow() - 1, P_DATA_COLS).getValues().forEach((r) => {
       if (r[P.Event - 1] !== code) return;
-      const m = members[r[P.Email - 1]] || (members[r[P.Email - 1]] = { name: r[P.Name - 1], kg: 0, pendingKg: 0 });
+      const m = members[r[P.Email - 1]];
+      if (!m) return; // not a member (or removed from Members by an admin): not counted
       if (r[P.Name - 1]) m.name = r[P.Name - 1]; // the name on their latest pickup is the most current
       const st = r[P.Status - 1];
       if (st === 'Approved') m.kg += Number(r[P.WeightKg - 1]) || 0;
@@ -377,6 +403,7 @@ function upsertUser_(email, name) {
   const found = findUser_(email);
   if (found) return found;
   const sh = sheet_('Users', U_HEADERS);
+  name = safeText_(name, 60) || displayName_('', email);
   sh.appendRow([email, name, new Date(), false]);
   sh.getRange(sh.getLastRow(), 4).insertCheckboxes();
   return { row: sh.getLastRow(), name: name, blocked: false };
@@ -514,10 +541,39 @@ function randomCode_() {
 
 // a name that is safe to show other people: never a full email address
 function displayName_(name, email) {
-  const n = String(name || '').trim();
+  const n = safeText_(name, 60);
   if (n && n.indexOf('@') < 0) return n;
-  const local = String(n || email || '').split('@')[0];
+  const local = safeText_(String(n || email || '').split('@')[0], 60);
   return local || 'Member';
+}
+
+// Text from users (names, event names) that goes into the Sheet. A cell starting with = + - or @
+// would run as a formula (e.g. a fake HYPERLINK), so those characters are removed from the start,
+// along with control characters such as tabs and line breaks.
+function safeText_(s, max) {
+  return String(s == null ? '' : s)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .trim()
+    .replace(/^[=+\-@\s]+/, '')
+    .slice(0, max || 60)
+    .trim();
+}
+
+// per-person upload counter kept by the server (the phone's own timestamps can't be trusted)
+function recentUploads_(email) {
+  const raw = CacheService.getScriptCache().get('rate_' + email);
+  const hourAgo = Date.now() - 36e5;
+  try { return (raw ? JSON.parse(raw) : []).filter((t) => t > hourAgo); } catch (e) { return []; }
+}
+function recordUpload_(email, recent) {
+  recent.push(Date.now());
+  CacheService.getScriptCache().put('rate_' + email, JSON.stringify(recent), 3600);
+}
+
+function isMember_(code, email) {
+  const sh = sheet_('Members', M_HEADERS);
+  if (sh.getLastRow() < 2) return false;
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().some((r) => r[0] === code && r[1] === email);
 }
 
 function formatAge_(h) { return h < 48 ? Math.round(h) + ' h' : Math.round(h / 24) + ' days'; }

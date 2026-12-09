@@ -3,6 +3,7 @@ import { Nav, Success } from "./components.jsx";
 import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
 import { cloudEnabled } from "./config.js";
 import { useCloud } from "./cloud.js";
+import { api } from "./api.js";
 import Home from "./screens/Home.jsx";
 import History from "./screens/History.jsx";
 import Add from "./screens/Add.jsx";
@@ -67,6 +68,7 @@ export default function App() {
   };
 
   const signOut = () => {
+    if (cloudEnabled) api("signOut").catch(() => {}); // ends the session on the server too (reads the token before it's cleared)
     cloud.setSession(null);
     setLogs([]);
     setEvent(null);

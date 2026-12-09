@@ -94,7 +94,13 @@ Open the **Pickups** tab. New pickups arrive as **Pending**.
   "The photo didn't upload properly. Please log this pickup again." (or your own Reason, if you write one).
   Uploads that don't look like a complete JPEG are flagged **Photo may be broken** automatically.
 - **Reviewed by / Reviewed at** fill in automatically when you change the Status.
-- Only **Approved** pickups count toward event totals and leaderboards.
+- Only **Approved** pickups from the event's **members** count toward event totals and leaderboards.
+  A pickup sent to an event by someone who never joined it is saved without the event and flagged
+  **Not a member of event …**. Deleting someone's row in **Members** takes them off that event's leaderboard.
+- **Upload limit:** after **20 uploads in an hour** (`HARD_LIMIT_PER_HOUR`), further uploads from that person are refused
+  before anything is saved. Their phone keeps them and uploads them later. The orange flag still appears from 10 an hour.
+- Names and event names can't contain formulas: a leading `=`, `+`, `-` or `@` is removed before anything is written to the Sheet.
+  Check the **Events** and **Members** tabs once for names saved before this change that start with one of those.
 - **Block a user:** tick **Blocked** in the **Users** tab. They're signed out and can't upload.
 - **Delete photos of rejected pickups:** **TrashTrack → Trash photos of rejected pickups**.
   Photos go to Drive trash, where they can be restored for 30 days.
