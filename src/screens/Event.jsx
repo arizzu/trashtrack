@@ -63,7 +63,7 @@ export default function Event({ logs, settings, event, setEvent }) {
       if (out.event && out.event.name !== event.name) setEvent((e) => (e ? { ...e, name: out.event.name } : e));
     } catch (err) {
       setError(err.message);
-      if (err.code === "notfound") setEvent(null);
+      if (err.code === "notfound" || err.code === "notmember") setEvent(null);
     } finally {
       setLoading(false);
     }

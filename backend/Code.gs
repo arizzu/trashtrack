@@ -24,6 +24,14 @@ const CONFIG = {
   MAX_PHOTO_AGE_HOURS: 6,   // flag photos taken longer ago than this
   DUP_DISTANCE: 6,          // photo fingerprints this close (0–64) count as the same photo
   SESSION_DAYS: 30,         // how long a sign-in lasts on a phone
+  // Per-account limits per hour, sized for a ~60-person event (each limit counts one Google account,
+  // so a whole event sharing one Wi-Fi network doesn't share a limit).
+  SIGNINS_PER_HOUR: 15,     // sign-ins (each one makes a server session)
+  SESSIONS_PER_ACCOUNT: 5,  // phones/browsers signed in at once; the oldest is signed out past this
+  EVENTS_PER_HOUR: 5,       // new events created
+  JOINS_PER_HOUR: 30,       // join attempts (also slows down guessing event codes)
+  CHECKS_PER_HOUR: 180,     // status checks + leaderboard loads (the app uses about 25 an hour)
+  DRIVE_PHOTOS_PER_CHECK: 10, // old pickups whose photo is read from Drive in one history restore
 };
 
 const TYPES = ['plastic', 'paper', 'glass', 'metal', 'general'];
@@ -56,7 +64,7 @@ const P_DATA_COLS = P.Thumb - 1;
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 7;
+const VERSION = 8;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -75,7 +83,9 @@ function doPost(e) {
     return json_(Object.assign({ ok: true, version: VERSION }, fn(body)));
   } catch (err) {
     console.error(body.action, err);
-    return json_({ ok: false, error: String(err.message || err), code: err.code || 'error' });
+    // only our own messages go back to the phone; anything unexpected stays in the script's log
+    if (err.code) return json_({ ok: false, error: err.message, code: err.code });
+    return json_({ ok: false, error: 'Something went wrong on the server. Please try again.', code: 'error' });
   }
 }
 
@@ -93,7 +103,15 @@ const ACTIONS = {
 // Sign-in and sessions
 // ---------------------------------------------------------------------------
 function signIn_(b) {
+  // each Google sign-in can be used once: a replayed one is refused before calling Google,
+  // so replays can't fill the session store or use up the daily limit on Google checks
+  const cache = CacheService.getScriptCache();
+  const credKey = typeof b.credential === 'string' && b.credential.length < 5000
+    ? 'cred_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, b.credential)) : '';
+  if (credKey && cache.get(credKey)) throw err_('This sign-in was already used. Please sign in again.', 'auth');
   const info = verifyGoogleToken_(b.credential);
+  cache.put(credKey, '1', 21600); // Google sign-ins expire within an hour
+  rateLimit_('signin_' + info.email, CONFIG.SIGNINS_PER_HOUR, 'Too many sign-ins in the last hour. Please try again later.');
   const googleName = safeText_(info.name || info.given_name, 60);
   const user = upsertUser_(info.email, displayName_(googleName, info.email));
   // earlier versions saved the email as the name when Google sent none: replace it with a real one
@@ -104,7 +122,7 @@ function signIn_(b) {
   if (user.blocked) throw err_('This account is blocked. Please contact the organisers.', 'blocked');
 
   const props = PropertiesService.getScriptProperties();
-  pruneSessions_(props);
+  pruneSessions_(props, info.email);
   const token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
   props.setProperty('s_' + token, JSON.stringify({ email: info.email, exp: Date.now() + CONFIG.SESSION_DAYS * 864e5 }));
   return { session: token, email: info.email, name: user.name, picture: info.picture || '' };
@@ -147,13 +165,31 @@ function requireUser_(b) {
   return { email: s.email, name: given || safeText_(user && user.name, 60) || displayName_('', s.email) };
 }
 
-function pruneSessions_(props) {
+// removes expired sessions, and this account's oldest ones so a new sign-in stays within SESSIONS_PER_ACCOUNT
+function pruneSessions_(props, email) {
   const all = props.getProperties();
   const now = Date.now();
+  const mine = [];
   Object.keys(all).forEach((k) => {
     if (k.indexOf('s_') !== 0) return;
-    try { if (JSON.parse(all[k]).exp < now) props.deleteProperty(k); } catch (e) { props.deleteProperty(k); }
+    let s;
+    try { s = JSON.parse(all[k]); } catch (e) { props.deleteProperty(k); return; }
+    if (s.exp < now) props.deleteProperty(k);
+    else if (s.email === email) mine.push({ k: k, exp: s.exp });
   });
+  mine.sort((a, c) => a.exp - c.exp);
+  mine.slice(0, Math.max(0, mine.length - (CONFIG.SESSIONS_PER_ACCOUNT - 1))).forEach((m) => props.deleteProperty(m.k));
+}
+
+// counts one use of `key` in the last hour and refuses past `max` (kept in the script cache, so it's best-effort)
+function rateLimit_(key, max, message) {
+  const cache = CacheService.getScriptCache();
+  const hourAgo = Date.now() - 36e5;
+  let times = [];
+  try { times = JSON.parse(cache.get('rl_' + key) || '[]').filter((t) => t > hourAgo); } catch (e) { times = []; }
+  if (times.length >= max) throw err_(message, 'ratelimit');
+  times.push(Date.now());
+  cache.put('rl_' + key, JSON.stringify(times), 3600);
 }
 
 // ---------------------------------------------------------------------------
@@ -267,6 +303,7 @@ function smallThumb_(thumb) {
 // b.thumbsFor: pickup IDs the phone has no photo for.
 function mine_(b) {
   const u = requireUser_(b);
+  rateLimit_('check_' + u.email, CONFIG.CHECKS_PER_HOUR, 'Too many refreshes in the last hour. Your pickups are safe; try again later.');
   const sh = sheet_('Pickups', P_HEADERS);
   if (sh.getLastRow() < 2) return { items: [], complete: true };
   const rows = sh.getRange(2, 1, sh.getLastRow() - 1, P_DATA_COLS).getValues();
@@ -300,7 +337,7 @@ function mine_(b) {
     if (want[item.id]) {
       item.thumb = thumbs[i] || '';
       // pickups from before the Thumb column: send the Drive photo (the phone shrinks it), a few per call
-      if (!item.thumb && r[P.PhotoFileID - 1] && fromDrive < 25) {
+      if (!item.thumb && r[P.PhotoFileID - 1] && fromDrive < CONFIG.DRIVE_PHOTOS_PER_CHECK) {
         try {
           const bytes = DriveApp.getFileById(r[P.PhotoFileID - 1]).getBlob().getBytes();
           item.thumb = 'data:image/jpeg;base64,' + Utilities.base64Encode(bytes);
@@ -318,6 +355,7 @@ function mine_(b) {
 // ---------------------------------------------------------------------------
 function createEvent_(b) {
   const u = requireUser_(b);
+  rateLimit_('event_' + u.email, CONFIG.EVENTS_PER_HOUR, 'You\'ve started ' + CONFIG.EVENTS_PER_HOUR + ' events in the last hour. Please try again later.');
   const sh = sheet_('Events', E_HEADERS);
   const existing = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map((r) => r[0]) : [];
   let code;
@@ -330,6 +368,7 @@ function createEvent_(b) {
 
 function joinEvent_(b) {
   const u = requireUser_(b);
+  rateLimit_('join_' + u.email, CONFIG.JOINS_PER_HOUR, 'Too many join attempts in the last hour. Please try again later.');
   const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const ev = findEvent_(code);
   if (!ev) throw err_('No event with code ' + code + '. Check the code and try again.', 'notfound');
@@ -339,9 +378,12 @@ function joinEvent_(b) {
 
 function eventStats_(b) {
   const u = requireUser_(b);
+  rateLimit_('check_' + u.email, CONFIG.CHECKS_PER_HOUR, 'Too many refreshes in the last hour. Please try again later.');
   const code = String(b.code || '').toUpperCase();
   const ev = findEvent_(code);
   if (!ev) throw err_('This event no longer exists.', 'notfound');
+  // only members see who's in an event and how much they collected
+  if (!isMember_(code, u.email)) throw err_('You\'re not in this event any more. Join it again with its code.', 'notmember');
 
   const msh = sheet_('Members', M_HEADERS);
   const members = {};
