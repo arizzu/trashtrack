@@ -27,6 +27,7 @@ const CONFIG = {
   // Per-account limits per hour, sized for a ~60-person event (each limit counts one Google account,
   // so a whole event sharing one Wi-Fi network doesn't share a limit).
   SIGNINS_PER_HOUR: 15,     // sign-ins (each one makes a server session)
+  GOOGLE_CHECKS_PER_HOUR: 400, // sign-in checks sent to Google, all accounts together (Google allows 20,000 a day)
   SESSIONS_PER_ACCOUNT: 5,  // phones/browsers signed in at once; the oldest is signed out past this
   EVENTS_PER_HOUR: 5,       // new events created
   JOINS_PER_HOUR: 30,       // join attempts (also slows down guessing event codes)
@@ -64,7 +65,7 @@ const P_DATA_COLS = P.Thumb - 1;
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 8;
+const VERSION = 9;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -130,6 +131,20 @@ function signIn_(b) {
 
 function verifyGoogleToken_(credential) {
   if (!credential) throw err_('Missing Google sign-in.', 'auth');
+  // Cheap checks first, so junk never reaches Google: it must look like a Google sign-in for this app
+  // that hasn't expired. (Google's check below still verifies the signature.)
+  let claims = null;
+  try {
+    const parts = String(credential).split('.');
+    if (parts.length === 3) claims = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[1])).getDataAsString());
+  } catch (e) { claims = null; }
+  if (!claims || claims.aud !== CONFIG.CLIENT_ID || !/accounts\.google\.com$/.test(String(claims.iss || '')) ||
+      !(Number(claims.exp) * 1000 > Date.now())) {
+    throw err_('Google sign-in could not be verified. Try again.', 'auth');
+  }
+  // Overall cap on Google checks, so even well-formed fakes can't use up the daily limit (20,000).
+  // Far above what a 60-person event needs.
+  rateLimit_('google_checks', CONFIG.GOOGLE_CHECKS_PER_HOUR, 'Sign-in is busy right now. Please try again in a few minutes.');
   const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential),
     { muteHttpExceptions: true });
   if (res.getResponseCode() !== 200) throw err_('Google sign-in could not be verified. Try again.', 'auth');
