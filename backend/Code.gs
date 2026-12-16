@@ -56,7 +56,7 @@ const P_DATA_COLS = P.Thumb - 1;
 // Web app entry points
 // ---------------------------------------------------------------------------
 // bump when the app needs new script features; the app warns when the deployed script is older
-const VERSION = 6;
+const VERSION = 7;
 
 function doGet() {
   return json_({ ok: true, app: 'TrashTrack', version: VERSION, message: 'Backend is running.' });
@@ -404,9 +404,30 @@ function upsertUser_(email, name) {
   if (found) return found;
   const sh = sheet_('Users', U_HEADERS);
   name = safeText_(name, 60) || displayName_('', email);
-  sh.appendRow([email, name, new Date(), false]);
-  sh.getRange(sh.getLastRow(), 4).insertCheckboxes();
-  return { row: sh.getLastRow(), name: name, blocked: false };
+  // not appendRow: the Blocked checkboxes fill the whole column, so appendRow would land below row 1000
+  const row = firstFreeRow_(sh);
+  if (row > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 1);
+  sh.getRange(row, 1, 1, 4).setValues([[email, name, new Date(), false]]);
+  sh.getRange(row, 4).insertCheckboxes();
+  return { row: row, name: name, blocked: false };
+}
+
+// the row after the last one with an email in column A
+function firstFreeRow_(sh) {
+  if (sh.getLastRow() < 2) return 2;
+  const col = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (let i = col.length - 1; i >= 0; i--) if (col[i][0] !== '') return i + 3;
+  return 2;
+}
+
+// moves users that were added far down the sheet (below the empty checkbox rows) back to the top
+function tidyUsers_(sh) {
+  if (sh.getLastRow() < 2) return;
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues();
+  const users = rows.filter((r) => r[0] !== '').map((r) => [r[0], r[1], r[2], r[3] === true]);
+  sh.getRange(2, 1, rows.length, 3).clearContent();
+  sh.getRange(2, 4, rows.length, 1).setValues(rows.map(() => [false]));
+  if (users.length) sh.getRange(2, 1, users.length, 4).setValues(users);
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +479,7 @@ function setup() {
   p.getRange(2, P.PhotoTaken, p.getMaxRows() - 1, 1).setNumberFormat('d mmm yyyy, h:mm am/pm');
   p.hideColumns(P.PhotoHash, 3); // Photo hash, Photo file ID, Thumb
   u.getRange(2, 4, u.getMaxRows() - 1, 1).insertCheckboxes();
+  tidyUsers_(u);
 
   photoFolder_();
   const sheet1 = ss.getSheetByName('Sheet1');
