@@ -1,7 +1,6 @@
 # TrashTrack: Supabase setup
 
-**Status:** the app on the `supabase-migration` branch uses Supabase. The published app (`main`) still uses Google Sheets
-until that branch is merged.
+**Status:** the published app uses Supabase. The Google Sheet is a backup.
 
 - [x] Tables, security rules, event and review functions (`migrations/`)
 - [x] `submit` Edge Function (`functions/submit/index.ts`), which needs deploying: step 5
@@ -10,10 +9,8 @@ until that branch is merged.
 - [x] Tried with two real accounts: step 7
 - [x] Admin review page: step 6
 - [x] First copy of the Sheet and Drive data: [MIGRATE.md](MIGRATE.md)
-- [ ] Final copy, then publish
-
-**Don't merge into `main` before the data is copied.** The app treats the database as the master copy, so pickups that
-were uploaded to the Sheet but aren't in Supabase would disappear from people's phones (they'd still be in the Sheet).
+- [x] Final copy and publish
+- [ ] Copy once more for phones that updated late, then clean up: [MIGRATE.md](MIGRATE.md) step 6
 
 Menu names in the Supabase dashboard may differ slightly from the ones below.
 
