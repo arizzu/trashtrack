@@ -15,7 +15,7 @@ function streakDays(logs) {
   return streak;
 }
 
-export default function Profile({ logs: allLogs, settings, setSettings, onReset, cloud, onSignOut }) {
+export default function Profile({ logs: allLogs, settings, setSettings, onReset, cloud, onSignOut, isAdmin, go }) {
   const [confirm, setConfirm] = useState(false);
   const logs = counted(allLogs);
   const session = cloudEnabled && cloud ? cloud.session : null;
@@ -45,6 +45,12 @@ export default function Profile({ logs: allLogs, settings, setSettings, onReset,
             className="w-full h-12 bg-transparent font-display font-bold text-2xl outline-none border-b-2 border-[color:var(--leaf-soft)] focus:border-[color:var(--leaf)]" />
         </label>
       </section>
+
+      {isAdmin && (
+        <button className="press btn-primary w-full h-16 rounded-full mt-4 font-bold text-lg flex items-center justify-center gap-2" onClick={() => go("admin")}>
+          <Icon name="ShieldCheck" size={24} /> Review pickups
+        </button>
+      )}
 
       <section className="grid grid-cols-3 gap-3 mt-4">
         {stats.map(([k, v]) => (

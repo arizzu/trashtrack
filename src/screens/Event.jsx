@@ -59,7 +59,7 @@ export default function Event({ logs, settings, event, setEvent }) {
       const out = await api("eventStats", { code: event.code });
       setStats(out);
       setError("");
-      // organisers may rename the event in the Sheet
+      // organisers may rename the event
       if (out.event && out.event.name !== event.name) setEvent((e) => (e ? { ...e, name: out.event.name } : e));
     } catch (err) {
       setError(err.message);

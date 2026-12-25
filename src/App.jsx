@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Nav, Success } from "./components.jsx";
 import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
 import { cloudEnabled } from "./config.js";
@@ -11,7 +11,9 @@ import Event from "./screens/Event.jsx";
 import Profile from "./screens/Profile.jsx";
 import SignIn from "./screens/SignIn.jsx";
 
-const TABS = ["home", "history", "add", "event", "profile"];
+const Admin = lazy(() => import("./screens/Admin.jsx")); // only organisers download this
+
+const TABS = ["home", "history", "add", "event", "profile", "admin"];
 const fromHash = () => {
   const h = (location.hash || "").slice(1);
   return TABS.includes(h) ? h : "home";
@@ -32,6 +34,15 @@ export default function App() {
     const fromGoogle = cloud.session?.name && !cloud.session.name.includes("@") ? cloud.session.name : "";
     setSettings((st) => ({ ...st, name: fromGoogle || st.name.split("@")[0] || DEFAULT_SETTINGS.name }));
   }, [settings.name, cloud.session, setSettings]);
+
+  // null: not known yet
+  const [isAdmin, setIsAdmin] = useState(null);
+  useEffect(() => {
+    if (!cloudEnabled || !cloud.session) return setIsAdmin(null);
+    let alive = true;
+    api("isAdmin").then((r) => alive && setIsAdmin(r.admin), () => alive && setIsAdmin(false));
+    return () => { alive = false; };
+  }, [cloud.session]);
 
   const go = (t) => {
     setTab(t);
@@ -96,8 +107,11 @@ export default function App() {
   if (tab === "history") screen = <History logs={logs} go={go} onDelete={onDelete} restoring={cloud.restoring} />;
   else if (tab === "add") screen = <Add onSave={save} />;
   else if (tab === "event") screen = <Event logs={logs} settings={settings} event={event} setEvent={setEvent} />;
+  else if (tab === "admin" && cloudEnabled && isAdmin !== false) screen = isAdmin
+    ? <Suspense fallback={null}><Admin me={cloud.session.email} go={go} /></Suspense>
+    : null;
   else if (tab === "profile") screen = (
-    <Profile logs={logs} settings={settings} setSettings={setSettings} cloud={cloud} onSignOut={signOut}
+    <Profile isAdmin={isAdmin} go={go} logs={logs} settings={settings} setSettings={setSettings} cloud={cloud} onSignOut={signOut}
       onReset={() => { setLogs([]); setEvent(null); setSettings(DEFAULT_SETTINGS); }} />
   );
   else screen = <Home logs={logs} settings={settings} go={go} cloud={cloud} />;
@@ -106,7 +120,7 @@ export default function App() {
     <>
       <div className="bg-blobs" aria-hidden="true"><span /><span /><span /><span /></div>
       <main key={tab}>{screen}</main>
-      <Nav tab={tab} go={go} />
+      <Nav tab={tab === "admin" ? "profile" : tab} go={go} />
       {saved && <Success weight={saved.weight} />}
     </>
   );

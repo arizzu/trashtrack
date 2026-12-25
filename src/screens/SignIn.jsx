@@ -12,12 +12,12 @@ export default function SignIn({ onSignedIn, error: initialError }) {
 
   useEffect(() => {
     let alive = true;
-    renderGoogleButton(btnRef.current, async (credential) => {
+    renderGoogleButton(btnRef.current, async (credential, nonce) => {
       setBusy(true);
       setError("");
       try {
-        const out = await api("signIn", { credential });
-        doneRef.current({ token: out.session, email: out.email, name: out.name, picture: out.picture });
+        const out = await api("signIn", { credential, nonce });
+        doneRef.current({ email: out.email, name: out.name, picture: out.picture });
       } catch (err) {
         if (alive) setError(err.message);
       } finally {

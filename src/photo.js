@@ -1,5 +1,5 @@
 /* Photo handling for pickups:
-   - a review-sized photo (720px) and a small thumbnail (160px) for the admin Sheet
+   - a review-sized photo (720px) and a small thumbnail (160px) for the organisers
    - a 64-bit "difference hash" fingerprint, so the same photo is spotted even after resizing or re-saving
    - the date the photo was taken, read from the camera's EXIF data (null if the photo has none) */
 
