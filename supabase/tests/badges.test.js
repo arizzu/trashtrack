@@ -1,7 +1,7 @@
 /* The badge rules on the phone (src/badges.js) */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { badgesFor, cleanRun, goalStreak } from "../../src/badges.js";
+import { BADGES, badgesFor, cleanRun, goalStreak } from "../../src/badges.js";
 
 const now = new Date(2026, 11, 28, 15).getTime();
 const ago = (days) => new Date(2026, 11, 28 - days, 10).getTime();
@@ -48,4 +48,10 @@ test("Trusted Spotter needs 25 clean approvals in a row; pickups in review don't
 
 test("Cleanup Captain is decided by the server", () => {
   assert.deepEqual(earned([], { goal: 5, captain: true }), ["captain"]);
+});
+
+test("the hidden badge isn't listed until it is earned", () => {
+  assert.equal(badgesFor([], { goal: 5 }).length, 6);
+  assert.deepEqual(earned([], { goal: 5, wasBlocked: true }), ["banned"]);
+  assert.ok(!BADGES.some((b) => b.id === "banned"), "the leaderboard only shows badges in BADGES");
 });

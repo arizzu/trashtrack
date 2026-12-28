@@ -24,7 +24,7 @@ const submit = async (uid, o = {}) => {
   return (await as("service_role", null, "select public.submit_pickup($1,$2,$3,$4,$5,$6,$7,$8) as r",
     [uid, p.id, p.type, p.weight, p.logged, p.taken, p.hash, p.event]))[0].r;
 };
-const reset = () => db.exec("delete from public.pickups; delete from public.review_log; delete from public.events; delete from private.rate_hits; update public.profiles set blocked = false, streak_goal = null");
+const reset = () => db.exec("delete from public.pickups; delete from public.review_log; delete from public.events; delete from private.rate_hits; update public.profiles set blocked = false, was_blocked = false, streak_goal = null");
 const denied = /permission denied/;
 
 before(async () => {
@@ -184,6 +184,24 @@ test("Trusted Spotter: 25 clean approvals in a row", async () => {
   assert.equal(await trusted(), false);
   await db.query("update public.pickups set status = 'rejected', flags = '{}' where id = 't13'");
   assert.equal(await trusted(), false);
+});
+
+test("a past block is remembered for that person only, never on the leaderboard", async () => {
+  await reset();
+  const { event } = await call(ANA, "create_event", "Group");
+  await call(BEN, "join_event", event.code);
+  assert.equal((await call(ANA, "keep_streak", 5)).wasBlocked, false);
+  await call(CAT, "set_blocked", ANA, true);
+  assert.equal((await call(ANA, "keep_streak", 5)).code, "blocked");
+  await call(CAT, "set_blocked", ANA, false);
+  assert.equal((await call(ANA, "keep_streak", 5)).wasBlocked, true);
+  assert.equal((await call(BEN, "keep_streak", 5)).wasBlocked, false);
+  assert.doesNotMatch(JSON.stringify(await call(BEN, "event_stats", event.code)), /banned|block/i);
+  assert.equal((await user(BEN, "select was_blocked from public.profiles where id = $1", [ANA])).length, 0);
+  await assert.rejects(user(ANA, "update public.profiles set was_blocked = false"), denied);
+  await db.query("update public.profiles set blocked = true where id = $1", [BEN]); // from the dashboard
+  await db.query("update public.profiles set blocked = false where id = $1", [BEN]);
+  assert.equal((await call(BEN, "keep_streak", 5)).wasBlocked, true);
 });
 
 test("wrong event codes count toward the join limit", async () => {

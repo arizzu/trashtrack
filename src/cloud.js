@@ -135,7 +135,8 @@ export function useCloud({ logs, setLogs, settings, setSettings }) {
   useEffect(() => {
     if (!cloudEnabled || !session || queued) return;
     const t = setTimeout(() => api("keepStreak", { goal: settings.goal }).then(
-      ({ streakGoal, badges }) => setSettings((s) => ({ ...s, streakGoal, captain: badges ? badges.includes("captain") : s.captain })), () => {}), 2000);
+      ({ streakGoal, badges, wasBlocked }) => setSettings((s) => ({ ...s, streakGoal, wasBlocked: Boolean(wasBlocked),
+        captain: badges ? badges.includes("captain") : s.captain })), () => {}), 2000);
     return () => clearTimeout(t);
   }, [session, queued, hasStreak, approved, settings.goal, setSettings]);
 

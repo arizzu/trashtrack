@@ -10,7 +10,7 @@
 - [x] Admin review page: step 6
 - [x] First copy of the Sheet and Drive data: [MIGRATE.md](MIGRATE.md)
 - [x] Final copy and publish
-- [ ] Badges on the leaderboard: run the three files from 20261228 in `migrations/` (step 2)
+- [ ] Badges on the leaderboard: run the four files from 20261228 in `migrations/` (step 2)
 - [ ] Copy once more for phones that updated late, then clean up: [MIGRATE.md](MIGRATE.md) step 6
 
 Menu names in the Supabase dashboard may differ slightly from the ones below.
@@ -26,8 +26,9 @@ Menu names in the Supabase dashboard may differ slightly from the ones below.
 1. Open **SQL Editor** and start a new query.
 2. Paste the whole of [`migrations/20261225000000_init.sql`](migrations/20261225000000_init.sql) and press **Run**. Run it once only.
    Then do the same, in this order, with [`20261228000000_badges.sql`](migrations/20261228000000_badges.sql),
-   [`20261228000001_more_badges.sql`](migrations/20261228000001_more_badges.sql)
-   and [`20261228000002_trusted_ignores_photo_date.sql`](migrations/20261228000002_trusted_ignores_photo_date.sql).
+   [`20261228000001_more_badges.sql`](migrations/20261228000001_more_badges.sql),
+   [`20261228000002_trusted_ignores_photo_date.sql`](migrations/20261228000002_trusted_ignores_photo_date.sql)
+   and [`20261228000003_banned_badge.sql`](migrations/20261228000003_banned_badge.sql).
 3. Open **Security Advisor** and check that it reports no table without Row Level Security.
    It may warn that signed-in users can call `SECURITY DEFINER` functions. That is intended for
    `set_name`, `create_event`, `join_event`, `event_stats`, `keep_streak`, `review_pickup` and `set_blocked`: each checks the caller itself.

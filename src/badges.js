@@ -16,6 +16,10 @@ export const BADGES = [
   { id: "trusted", name: "Trusted Spotter", about: `Get ${TRUSTED_RUN} pickups in a row approved with no duplicate, broken photo or other warnings. A missing photo date is fine.` },
 ];
 
+// Hidden until earned, and only ever shown on the person's own Home screen, never on the leaderboard.
+export const SECRET_BADGE = { id: "banned", name: "Banned from the Bin",
+  about: "Somehow got blocked by an organiser. Not quite the leaderboard spot you were aiming for." };
+
 // The most days in a row that reached the goal, and the run still going (today may not be done yet).
 // Uses the same pickups as the ring: everything except rejected ones.
 export function goalStreak(logs, goal, now = Date.now()) {
@@ -46,7 +50,7 @@ export function cleanRun(logs) {
 
 /* Each badge with { earned, progress }.
    settings.streakGoal is the goal the streak was earned with, so raising the goal later doesn't take the badge away.
-   settings.captain comes from the server, which can see the whole group's pickups. */
+   settings.captain and settings.wasBlocked come from the server: the phone can't work them out. */
 export function badgesFor(logs, settings, { reviewed = cloudEnabled, now } = {}) {
   const ok = reviewed ? logs.filter((l) => l.status === "approved") : logs; // no organisers in local-only mode
   const total = Math.round(sum(ok) * 10) / 10;
@@ -62,5 +66,6 @@ export function badgesFor(logs, settings, { reviewed = cloudEnabled, now } = {})
     captain: { earned: Boolean(settings.captain), progress: "No shared approved pickups yet" },
     trusted: { earned: clean.best >= TRUSTED_RUN, progress: `${clean.current} of ${TRUSTED_RUN} in a row` },
   };
-  return BADGES.map((b) => ({ ...b, ...state[b.id] }));
+  const list = BADGES.map((b) => ({ ...b, ...state[b.id] }));
+  return settings.wasBlocked ? [...list, { ...SECRET_BADGE, earned: true, progress: "" }] : list;
 }

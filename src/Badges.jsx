@@ -1,15 +1,16 @@
 import { useState } from "react";
-import { BADGES } from "./badges.js";
+import { BADGES, SECRET_BADGE } from "./badges.js";
 import first from "./assets/badges/first-pickup.png";
 import streak from "./assets/badges/streak-keeper.png";
 import heavy from "./assets/badges/heavy-lifter.png";
 import sort from "./assets/badges/sort-master.png";
 import captain from "./assets/badges/cleanup-captain.png";
 import trusted from "./assets/badges/trusted-spotter.png";
+import banned from "./assets/badges/banned.png";
 
-const IMAGES = { first, streak, heavy, sort, captain, trusted };
+const IMAGES = { first, streak, heavy, sort, captain, trusted, banned };
 
-// Home: all of them, faded until earned. Tapping one shows how to earn it.
+// Home: all of them, faded until earned (the hidden one only appears once earned, centred below). Tapping one shows how to earn it.
 export function BadgeRow({ badges }) {
   const [openId, setOpenId] = useState(null);
   const open = badges.find((b) => b.id === openId);
@@ -21,7 +22,7 @@ export function BadgeRow({ badges }) {
       </div>
       <div className="grid grid-cols-3 gap-1 mt-2">
         {badges.map((b) => (
-          <button key={b.id} className={"press rounded-2xl py-1.5 flex flex-col items-center gap-1 " + (b.id === openId ? "bg-[color:var(--leaf-soft)]" : "")}
+          <button key={b.id} className={"press rounded-2xl py-1.5 flex flex-col items-center gap-1 " + (b.id === SECRET_BADGE.id ? "col-start-2 " : "") + (b.id === openId ? "bg-[color:var(--leaf-soft)]" : "")}
             aria-expanded={b.id === openId} aria-label={`${b.name}, ${b.earned ? "earned" : "not earned yet"}`}
             onClick={() => setOpenId(b.id === openId ? null : b.id)}>
             <img src={IMAGES[b.id]} alt="" width="56" height="56" className={"w-14 h-14 " + (b.earned ? "" : "grayscale opacity-35")} />
@@ -38,7 +39,7 @@ export function BadgeRow({ badges }) {
   );
 }
 
-// Leaderboard: only the earned ones, small, after the name
+// Leaderboard: only the earned ones (never the hidden one, which isn't in BADGES), small, after the name
 export function BadgeIcons({ ids }) {
   const earned = BADGES.filter((b) => ids?.includes(b.id));
   if (!earned.length) return null;
