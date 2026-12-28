@@ -113,6 +113,8 @@ const ACTIONS = {
     const { data, error } = await sb.auth.signInWithIdToken({ provider: "google", token: credential, nonce });
     if (error) {
       if (isAuthRetryableFetchError(error)) throw new ApiError("Couldn't reach the server. Check your connection.", "network");
+      // Supabase limits sign-ins per internet address, which phones on the same Wi-Fi share
+      if (error.status === 429) throw new ApiError("Lots of people are signing in, please try again in a minute.", "ratelimit");
       throw new ApiError("Google sign-in could not be verified. Try again.", "auth");
     }
     const p = await profile(data.user.id);
@@ -171,6 +173,7 @@ const ACTIONS = {
     await syncName(userName).catch(() => {});
     return rpc("join_event", { p_code: code });
   },
+  keepStreak: ({ goal }) => rpc("keep_streak", { p_goal: goal }),
   eventStats: ({ code }) => rpc("event_stats", { p_code: code }),
 
   // ---- organisers only: the database refuses or returns nothing for anyone else ----

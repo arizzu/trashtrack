@@ -24,7 +24,7 @@ const submit = async (uid, o = {}) => {
   return (await as("service_role", null, "select public.submit_pickup($1,$2,$3,$4,$5,$6,$7,$8) as r",
     [uid, p.id, p.type, p.weight, p.logged, p.taken, p.hash, p.event]))[0].r;
 };
-const reset = () => db.exec("delete from public.pickups; delete from public.review_log; delete from public.events; delete from private.rate_hits; update public.profiles set blocked = false");
+const reset = () => db.exec("delete from public.pickups; delete from public.review_log; delete from public.events; delete from private.rate_hits; update public.profiles set blocked = false, streak_goal = null");
 const denied = /permission denied/;
 
 before(async () => {
@@ -53,7 +53,7 @@ test("signed-out visitors can't read tables or call any function", async () => {
 test("the app can call exactly the intended functions", async () => {
   const { rows } = await db.query("select nspname || '.' || proname as f from pg_proc p join pg_namespace s on s.oid = pronamespace where nspname in ('public','private') and has_function_privilege('authenticated', p.oid, 'execute') order by 1");
   assert.deepEqual(rows.map((r) => r.f), ["private.is_active", "private.is_admin", "private.is_member",
-    "public.create_event", "public.event_stats", "public.join_event", "public.review_pickup", "public.set_blocked", "public.set_name"]);
+    "public.create_event", "public.event_stats", "public.join_event", "public.keep_streak", "public.review_pickup", "public.set_blocked", "public.set_name"]);
 });
 
 test("users can't write to tables directly, admins included", async () => {
@@ -129,6 +129,63 @@ test("events: members only, approved pickups count, no emails", async () => {
   assert.ok(!JSON.stringify(s).includes("@"));
 });
 
+test("leaderboard badges: approved pickups only, and a streak is checked, not claimed", async () => {
+  await reset();
+  const { event } = await call(ANA, "create_event", "Badges");
+  await call(BEN, "join_event", event.code);
+  const badges = async () => Object.fromEntries((await call(BEN, "event_stats", event.code)).members.map((m) => [m.name, m.badges]));
+  const noon = (d) => new Date(Date.UTC(2026, 11, d, 4)); // midday in Malaysia
+  const types = ["plastic", "paper", "glass", "metal", "general"];
+  for (let d = 1; d <= 6; d++) await submit(ANA, { id: "b" + d, type: types[d % 5], weight: 8, logged: noon(d) });
+  assert.deepEqual(await badges(), { Ana: [], ben: [] });
+  assert.equal((await call(ANA, "keep_streak", 5)).streakGoal, null); // six days
+  // 00:30 on the 7th in Malaysia is still the 6th in UTC
+  await submit(ANA, { id: "b7", weight: 8, logged: new Date(Date.UTC(2026, 11, 6, 16, 30)) });
+  assert.equal((await call(ANA, "keep_streak", 9)).streakGoal, null);
+  assert.equal((await call(ANA, "keep_streak", 5)).streakGoal, 5);
+  assert.equal((await call(ANA, "keep_streak", 100)).streakGoal, 5); // a higher goal later doesn't lose it
+  assert.equal((await call(ANA, "keep_streak", 0)).ok, false);
+  assert.deepEqual((await badges()).Ana, ["streak"]);
+  for (let d = 1; d <= 7; d++) await call(CAT, "review_pickup", "b" + d, "approved");
+  assert.deepEqual(await badges(), { Ana: ["first", "streak", "heavy", "sort"], ben: [] });
+  await call(CAT, "review_pickup", "b4", "rejected"); // breaks the streak, the total and the types
+  assert.deepEqual((await badges()).Ana, ["first"]);
+});
+
+test("Cleanup Captain: two members with approved pickups in the event", async () => {
+  await reset();
+  const { event } = await call(CAT, "create_event", "Group"); // Cat starts it but logs nothing
+  await call(ANA, "join_event", event.code);
+  await call(BEN, "join_event", event.code);
+  const has = async (uid) => (await call(uid, "keep_streak", 5)).badges.includes("captain");
+  await submit(ANA, { id: "c1", event: event.code });
+  await submit(ANA, { id: "c2", event: event.code });
+  await submit(BEN, { id: "c3", event: event.code });
+  await call(CAT, "review_pickup", "c1", "approved");
+  await call(CAT, "review_pickup", "c2", "approved");
+  assert.deepEqual([await has(ANA), await has(BEN), await has(CAT)], [false, false, false]); // only one person so far
+  await call(CAT, "review_pickup", "c3", "approved");
+  assert.deepEqual([await has(ANA), await has(BEN), await has(CAT)], [true, true, true]);
+  const s = await call(BEN, "event_stats", event.code);
+  assert.ok(s.members.every((m) => m.badges.includes("captain")));
+});
+
+test("Trusted Spotter: 25 clean approvals in a row", async () => {
+  await reset();
+  const trusted = async () => (await call(ANA, "keep_streak", 5)).badges.includes("trusted");
+  await db.query(`insert into public.pickups (id, user_id, type, weight, logged_at, status)
+    select 't' || i, $1, 'glass', 0.1, now() - interval '1 day' + i * interval '1 minute', 'approved' from generate_series(1, 26) i`, [ANA]);
+  assert.equal(await trusted(), true);
+  await db.query("update public.pickups set status = 'pending' where id = 't13'");
+  assert.equal(await trusted(), true); // 25 left, and one in review doesn't break the run
+  await db.query("update public.pickups set status = 'approved', flags = '{No photo date}' where id = 't13'");
+  assert.equal(await trusted(), true); // a missing photo date is ignored
+  await db.query("update public.pickups set flags = '{No photo date,Heavy: over 25 kg}' where id = 't13'");
+  assert.equal(await trusted(), false);
+  await db.query("update public.pickups set status = 'rejected', flags = '{}' where id = 't13'");
+  assert.equal(await trusted(), false);
+});
+
 test("wrong event codes count toward the join limit", async () => {
   await reset();
   for (let i = 0; i < 30; i++) assert.equal((await call(ANA, "join_event", "NOPE" + i)).code, "notfound");
@@ -141,8 +198,8 @@ test("the 21st upload in an hour is refused", async () => {
   for (let i = 0; i < 20; i++) assert.equal((await submit(ANA)).ok, true);
   assert.equal((await submit(ANA)).code, "ratelimit");
   assert.equal((await submit(BEN)).ok, true);
-  const [last] = (await db.query("select flags from public.pickups where user_id = $1 order by received_at desc limit 1", [ANA])).rows;
-  assert.match(last.flags.join(), /Many pickups: 20/);
+  const { rows } = await db.query("select flags from public.pickups where user_id = $1", [ANA]); // any order: times can tie
+  assert.match(rows.flatMap((r) => r.flags).join(), /Many pickups: 20 /);
 });
 
 test("suspicious pickups are flagged and bad ones refused", async () => {

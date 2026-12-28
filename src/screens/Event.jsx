@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Header, Icon } from "../components.jsx";
+import { BadgeIcons } from "../Badges.jsx";
 import { kg, sum, demoMembers, counted } from "../lib.js";
 import { cloudEnabled } from "../config.js";
 import { api } from "../api.js";
@@ -45,7 +46,7 @@ function JoinForm({ onJoin, onCreate, busy, error }) {
   );
 }
 
-export default function Event({ logs, settings, event, setEvent }) {
+export default function Event({ logs, badges, settings, setSettings, event, setEvent }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -59,6 +60,8 @@ export default function Event({ logs, settings, event, setEvent }) {
       const out = await api("eventStats", { code: event.code });
       setStats(out);
       setError("");
+      const mine = out.members.find((m) => m.me)?.badges; // so Home shows Cleanup Captain straight away
+      if (mine) setSettings((s) => ({ ...s, captain: mine.includes("captain") }));
       // organisers may rename the event
       if (out.event && out.event.name !== event.name) setEvent((e) => (e ? { ...e, name: out.event.name } : e));
     } catch (err) {
@@ -67,7 +70,7 @@ export default function Event({ logs, settings, event, setEvent }) {
     } finally {
       setLoading(false);
     }
-  }, [event, setEvent]);
+  }, [event, setEvent, setSettings]);
 
   useEffect(() => { loadStats(); }, [loadStats]);
 
@@ -103,6 +106,8 @@ export default function Event({ logs, settings, event, setEvent }) {
     combined = members.reduce((a, m) => a + m.kg, 0);
     mine = members[0] && members.find((m) => m.me);
   }
+
+  const myBadges = badges.filter((b) => b.earned).map((b) => b.id);
 
   const copy = () => {
     try {
@@ -157,8 +162,11 @@ export default function Event({ logs, settings, event, setEvent }) {
         {members.map((m, i) => (
           <li key={m.name + i} className={"glass rounded-3xl p-3 flex items-center gap-3 " + (m.me ? "ring-2 ring-[color:var(--leaf)]" : "")}>
             <span className="w-10 h-10 rounded-full grid place-items-center font-bold bg-[color:var(--leaf-soft)] text-[color:var(--leaf-deep)] tnum">{i + 1}</span>
-            <span className="flex-1 min-w-0 font-semibold truncate">{m.name}{cloudEnabled && m.me ? " (you)" : ""}</span>
-            <span className="font-display font-extrabold tnum text-lg">{kg(m.kg)} kg</span>
+            <span className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="max-w-full font-semibold truncate">{m.name}{cloudEnabled && m.me ? " (you)" : ""}</span>
+              <BadgeIcons ids={m.me ? myBadges : m.badges} />
+            </span>
+            <span className="shrink-0 font-display font-extrabold tnum text-lg">{kg(m.kg)} kg</span>
           </li>
         ))}
       </ul>

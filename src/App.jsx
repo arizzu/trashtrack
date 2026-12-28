@@ -1,7 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Nav, Success } from "./components.jsx";
 import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
 import { cloudEnabled } from "./config.js";
+import { badgesFor } from "./badges.js";
 import { useCloud } from "./cloud.js";
 import { api } from "./api.js";
 import Home from "./screens/Home.jsx";
@@ -26,7 +27,8 @@ export default function App() {
   const [settings, setSettings] = useStored("tt.settings", DEFAULT_SETTINGS);
   const [event, setEvent] = useStored("tt.event", null);
   const [saved, setSaved] = useState(null);
-  const cloud = useCloud({ logs, setLogs, settings });
+  const badges = useMemo(() => badgesFor(logs, settings), [logs, settings]);
+  const cloud = useCloud({ logs, setLogs, settings, setSettings });
 
   // older versions could set the name to the person's email, which then showed on leaderboards
   useEffect(() => {
@@ -106,7 +108,7 @@ export default function App() {
   let screen;
   if (tab === "history") screen = <History logs={logs} go={go} onDelete={onDelete} restoring={cloud.restoring} />;
   else if (tab === "add") screen = <Add onSave={save} />;
-  else if (tab === "event") screen = <Event logs={logs} settings={settings} event={event} setEvent={setEvent} />;
+  else if (tab === "event") screen = <Event logs={logs} badges={badges} settings={settings} setSettings={setSettings} event={event} setEvent={setEvent} />;
   else if (tab === "admin" && cloudEnabled && isAdmin !== false) screen = isAdmin
     ? <Suspense fallback={null}><Admin me={cloud.session.email} go={go} /></Suspense>
     : null;
@@ -114,7 +116,7 @@ export default function App() {
     <Profile isAdmin={isAdmin} go={go} logs={logs} settings={settings} setSettings={setSettings} cloud={cloud} onSignOut={signOut}
       onReset={() => { setLogs([]); setEvent(null); setSettings(DEFAULT_SETTINGS); }} />
   );
-  else screen = <Home logs={logs} settings={settings} go={go} cloud={cloud} />;
+  else screen = <Home logs={logs} badges={badges} settings={settings} go={go} cloud={cloud} />;
 
   return (
     <>

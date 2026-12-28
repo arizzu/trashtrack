@@ -107,6 +107,15 @@ test("a name is sent once, and a failed name doesn't stop joining an event", asy
   assert.equal((await api("joinEvent", { code: "ABC234", userName: "Zed" })).event.code, "ABC234");
 });
 
+test("a crowd signing in at once is asked to wait; a bad sign-in still says so", async () => {
+  store.clear();
+  routes = { "/auth/v1/token": () => ({ status: 429, body: { code: "over_request_rate_limit", message: "Request rate limit reached" } }) };
+  await assert.rejects(api("signIn", { credential: "c", nonce: "n" }),
+    { code: "ratelimit", message: "Lots of people are signing in, please try again in a minute." });
+  routes = { "/auth/v1/token": () => ({ status: 400, body: { code: "bad_jwt", message: "Bad ID token" } }) };
+  await assert.rejects(api("signIn", { credential: "c", nonce: "n" }), { code: "auth" });
+});
+
 test("signing out offline still removes the tokens from the phone", async () => {
   await api("signOut").catch(() => {});
   assert.equal(store.has("tt.auth"), false);

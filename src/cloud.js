@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, readSession, writeSession } from "./api.js";
 import { cloudEnabled } from "./config.js";
+import { goalStreak, STREAK_DAYS } from "./badges.js";
 import { toThumb } from "./photo.js";
 
 /* Keeps this phone in step with the database (Supabase).
    - New pickups are saved locally first (sync: "queued"), then uploaded one by one.
    - Uploads retry when the phone comes back online, every minute, and after each save.
    - Review results (approved / rejected + reason) are pulled down every few minutes. */
-export function useCloud({ logs, setLogs, settings }) {
+export function useCloud({ logs, setLogs, settings, setSettings }) {
   const [session, setSessionState] = useState(readSession);
   const [sync, setSync] = useState({ busy: false, error: "", code: "" });
   const [restoring, setRestoring] = useState(false);
@@ -125,5 +126,18 @@ export function useCloud({ logs, setLogs, settings }) {
   }, [session, settings.name]);
 
   const queued = logs.filter((l) => l.sync === "queued").length;
+
+  // Two badges need the server. Streak Keeper depends on the daily goal, which only the phone knows. Once every pickup is uploaded, the
+  // server checks the streak and remembers the goal it was earned with: for the leaderboard and for new phones.
+  // Cleanup Captain depends on teammates' pickups, which only the server can see.
+  const hasStreak = useMemo(() => goalStreak(logs, settings.goal).best >= STREAK_DAYS, [logs, settings.goal]);
+  const approved = logs.filter((l) => l.status === "approved").length;
+  useEffect(() => {
+    if (!cloudEnabled || !session || queued) return;
+    const t = setTimeout(() => api("keepStreak", { goal: settings.goal }).then(
+      ({ streakGoal, badges }) => setSettings((s) => ({ ...s, streakGoal, captain: badges ? badges.includes("captain") : s.captain })), () => {}), 2000);
+    return () => clearTimeout(t);
+  }, [session, queued, hasStreak, approved, settings.goal, setSettings]);
+
   return { session, setSession, sync, queued, upload, syncNow, restoring };
 }

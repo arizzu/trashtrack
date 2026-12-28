@@ -1,7 +1,8 @@
 import { Icon, Ring, LogRow, Empty, SyncBanner } from "../components.jsx";
+import { BadgeRow } from "../Badges.jsx";
 import { kg, sum, isToday, counted } from "../lib.js";
 
-export default function Home({ logs, settings, go, cloud }) {
+export default function Home({ logs, badges, settings, go, cloud }) {
   const valid = counted(logs);
   const todayKg = sum(valid.filter((l) => isToday(l.ts)));
   const totalKg = sum(valid);
@@ -44,6 +45,8 @@ export default function Home({ logs, settings, go, cloud }) {
           <div className="font-display font-extrabold tnum text-4xl mt-1 leading-none">{valid.length}</div>
         </div>
       </section>
+
+      <BadgeRow badges={badges} />
 
       <button className="press btn-primary w-full h-20 rounded-full mt-5 font-display font-extrabold text-2xl flex items-center justify-center gap-3"
         onClick={() => go("add")}>
