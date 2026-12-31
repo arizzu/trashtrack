@@ -3,6 +3,7 @@ import { Nav, Success } from "./components.jsx";
 import { useStored, haptic, DEFAULT_SETTINGS } from "./lib.js";
 import { cloudEnabled } from "./config.js";
 import { badgesFor } from "./badges.js";
+import { celebrate } from "./sound.js";
 import { useCloud } from "./cloud.js";
 import { api } from "./api.js";
 import Home from "./screens/Home.jsx";
@@ -68,6 +69,7 @@ export default function App() {
   }, []);
 
   const save = (entry) => {
+    celebrate();
     const log = {
       id: newId(), ts: Date.now(), ...entry,
       eventCode: event?.code || "",
