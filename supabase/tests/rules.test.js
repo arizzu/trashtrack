@@ -25,6 +25,8 @@ const submit = async (uid, o = {}) => {
     [uid, p.id, p.type, p.weight, p.logged, p.taken, p.hash, p.event]))[0].r;
 };
 const reset = () => db.exec("delete from public.pickups; delete from public.review_log; delete from public.events; delete from private.rate_hits; update public.profiles set blocked = false, was_blocked = false, streak_goal = null");
+// blocking is done in the Supabase dashboard, which isn't a signed-in user of the app
+const setBlocked = (uid, blocked) => db.query("update public.profiles set blocked = $2 where id = $1", [uid, blocked]);
 const denied = /permission denied/;
 
 before(async () => {
@@ -53,7 +55,7 @@ test("signed-out visitors can't read tables or call any function", async () => {
 test("the app can call exactly the intended functions", async () => {
   const { rows } = await db.query("select nspname || '.' || proname as f from pg_proc p join pg_namespace s on s.oid = pronamespace where nspname in ('public','private') and has_function_privilege('authenticated', p.oid, 'execute') order by 1");
   assert.deepEqual(rows.map((r) => r.f), ["private.is_active", "private.is_admin", "private.is_member",
-    "public.create_event", "public.event_stats", "public.join_event", "public.keep_streak", "public.review_pickup", "public.set_blocked", "public.set_name"]);
+    "public.create_event", "public.event_stats", "public.join_event", "public.keep_streak", "public.review_pickup", "public.set_name"]);
 });
 
 test("users can't write to tables directly, admins included", async () => {
@@ -85,7 +87,6 @@ test("only admins review; each decision is logged", async () => {
   await reset();
   await submit(ANA, { id: "r1" });
   assert.equal((await call(ANA, "review_pickup", "r1", "approved")).code, "forbidden");
-  assert.equal((await call(ANA, "set_blocked", BEN, true)).code, "forbidden");
   assert.equal((await call(CAT, "review_pickup", "r1", "broken")).ok, true);
   const [p] = await user(ANA, "select status, reason, reviewed_at from public.pickups");
   assert.equal(p.status, "broken");
@@ -96,16 +97,18 @@ test("only admins review; each decision is logged", async () => {
   assert.equal((await user(ANA, "select * from public.review_log")).length, 0);
 });
 
-test("blocking takes effect immediately, also for admins", async () => {
+test("blocking takes effect immediately, also for admins, and only the dashboard can do it", async () => {
   await reset();
   await submit(ANA);
-  await call(CAT, "set_blocked", ANA, true);
+  await assert.rejects(call(CAT, "set_blocked", ANA, true), /does not exist/);
+  await assert.rejects(user(CAT, "update public.profiles set blocked = true where id = $1", [ANA]), denied);
+  await setBlocked(ANA, true);
   assert.equal((await user(ANA, "select * from public.pickups")).length, 0);
   assert.equal((await user(ANA, "select blocked from public.profiles"))[0].blocked, true);
   assert.equal((await submit(ANA)).code, "blocked");
   assert.equal((await call(ANA, "create_event", "x")).code, "blocked");
-  await db.query("update public.profiles set blocked = true where id = $1", [CAT]);
-  assert.equal((await call(CAT, "set_blocked", ANA, false)).code, "forbidden");
+  await setBlocked(CAT, true);
+  assert.equal((await call(CAT, "review_pickup", "x", "approved")).code, "forbidden");
   assert.equal((await user(CAT, "select * from public.pickups")).length, 0);
 });
 
@@ -191,17 +194,14 @@ test("a past block is remembered for that person only, never on the leaderboard"
   const { event } = await call(ANA, "create_event", "Group");
   await call(BEN, "join_event", event.code);
   assert.equal((await call(ANA, "keep_streak", 5)).wasBlocked, false);
-  await call(CAT, "set_blocked", ANA, true);
+  await setBlocked(ANA, true);
   assert.equal((await call(ANA, "keep_streak", 5)).code, "blocked");
-  await call(CAT, "set_blocked", ANA, false);
+  await setBlocked(ANA, false);
   assert.equal((await call(ANA, "keep_streak", 5)).wasBlocked, true);
   assert.equal((await call(BEN, "keep_streak", 5)).wasBlocked, false);
   assert.doesNotMatch(JSON.stringify(await call(BEN, "event_stats", event.code)), /banned|block/i);
   assert.equal((await user(BEN, "select was_blocked from public.profiles where id = $1", [ANA])).length, 0);
   await assert.rejects(user(ANA, "update public.profiles set was_blocked = false"), denied);
-  await db.query("update public.profiles set blocked = true where id = $1", [BEN]); // from the dashboard
-  await db.query("update public.profiles set blocked = false where id = $1", [BEN]);
-  assert.equal((await call(BEN, "keep_streak", 5)).wasBlocked, true);
 });
 
 test("wrong event codes count toward the join limit", async () => {

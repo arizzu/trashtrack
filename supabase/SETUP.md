@@ -27,11 +27,12 @@ Menu names in the Supabase dashboard may differ slightly from the ones below.
 2. Paste the whole of [`migrations/20261225000000_init.sql`](migrations/20261225000000_init.sql) and press **Run**. Run it once only.
    Then do the same, in this order, with [`20261228000000_badges.sql`](migrations/20261228000000_badges.sql),
    [`20261228000001_more_badges.sql`](migrations/20261228000001_more_badges.sql),
-   [`20261228000002_trusted_ignores_photo_date.sql`](migrations/20261228000002_trusted_ignores_photo_date.sql)
-   and [`20261228000003_banned_badge.sql`](migrations/20261228000003_banned_badge.sql).
+   [`20261228000002_trusted_ignores_photo_date.sql`](migrations/20261228000002_trusted_ignores_photo_date.sql),
+   [`20261228000003_banned_badge.sql`](migrations/20261228000003_banned_badge.sql)
+   and [`20261231000000_block_from_dashboard_only.sql`](migrations/20261231000000_block_from_dashboard_only.sql).
 3. Open **Security Advisor** and check that it reports no table without Row Level Security.
    It may warn that signed-in users can call `SECURITY DEFINER` functions. That is intended for
-   `set_name`, `create_event`, `join_event`, `event_stats`, `keep_streak`, `review_pickup` and `set_blocked`: each checks the caller itself.
+   `set_name`, `create_event`, `join_event`, `event_stats`, `keep_streak` and `review_pickup`: each checks the caller itself.
 
 ## 3. Turn on Google sign-in only
 
@@ -77,7 +78,14 @@ Admins then see **Review pickups** on their Profile tab (reopen the app if it is
 
 - approve or reject pickups, or mark a photo as broken. The person sees the reason in their History. **Undo** puts it back in review.
 - compare photos when a pickup is flagged as a duplicate
-- block and unblock people
+
+Admins can't block people in the app. Only someone with dashboard access can, in the SQL Editor:
+
+```sql
+update public.profiles set blocked = true where email = 'person@example.com';
+```
+
+Use `false` to unblock. The `profiles` table lists everyone who has signed in and who is blocked. Blocked people are signed out at their next refresh and can't upload. Their pickups stay.
 
 To remove an admin:
 
@@ -94,7 +102,7 @@ Run `npm run dev`, open <http://localhost:5173/trashtrack/>, and sign in with tw
 - One starts an event and the other joins with the code: both see both names.
 - Approve a pickup on the review page, then refresh the event: the total goes up.
 - Sign out and in again: the history comes back with photos.
-- Block one account on the review page: it's signed out at its next refresh.
+- Block one account in Supabase (step 6): it's signed out at its next refresh.
 
 ## Free plan
 

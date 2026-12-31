@@ -201,17 +201,6 @@ const ACTIONS = {
     return { item: (await withPhotos(unwrap(await sb.from("pickups").select(REVIEW_COLUMNS).eq("id", id))))[0] || null };
   },
   review: ({ id, status, reason }) => rpc("review_pickup", { p_id: id, p_status: status, p_reason: reason || "" }),
-  async adminPeople() {
-    await userId();
-    const items = [];
-    for (let from = 0; ; from += PAGE) {
-      const rows = unwrap(await sb.from("profiles").select("id, name, email, blocked, pickups(count)")
-        .order("name").order("id").range(from, from + PAGE - 1));
-      items.push(...rows.map(({ pickups, ...p }) => ({ ...p, pickups: pickups[0]?.count || 0 })));
-      if (rows.length < PAGE) return { items };
-    }
-  },
-  setBlocked: ({ id, blocked }) => rpc("set_blocked", { p_user: id, p_blocked: blocked }),
 };
 
 export const api = (action, data = {}) => ACTIONS[action](data);

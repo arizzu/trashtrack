@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon, StatusPill, TypeBadge } from "../components.jsx";
 import { kg, typeOf, dayLabel, timeStr } from "../lib.js";
 import { api } from "../api.js";
@@ -6,7 +6,7 @@ import { api } from "../api.js";
 /* Review page for organisers. The server checks that the person is an admin on every request;
    hiding this page from other people is only for tidiness. */
 
-const FILTERS = [["pending", "To review"], ["approved", "Approved"], ["rejected", "Rejected"], ["broken", "Broken"], ["people", "People"]];
+const FILTERS = [["pending", "To review"], ["approved", "Approved"], ["rejected", "Rejected"], ["broken", "Broken"]];
 const REASONS = ["The photo doesn't show the trash.", "This photo was already used.", "The weight doesn't match the photo."];
 const NONE = {
   pending: "Nothing waiting. New pickups appear here.",
@@ -147,44 +147,6 @@ function PickupCard({ item, me, onDecide }) {
   );
 }
 
-function Person({ p, me, onChange }) {
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const set = async (blocked) => {
-    setBusy(true); setError("");
-    try { await api("setBlocked", { id: p.id, blocked }); onChange(p.id, blocked); setConfirm(false); } catch (err) { setError(problem(err)); }
-    setBusy(false);
-  };
-  return (
-    <li className="glass rounded-3xl p-3 pl-4">
-      <div className="flex items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="font-bold truncate">{p.name}{p.email === me ? " (you)" : ""}</div>
-          <div className="text-sm text-[color:var(--ink-soft)] truncate">{p.email}</div>
-          <div className="text-sm text-[color:var(--ink-soft)]">{p.pickups} {p.pickups === 1 ? "pickup" : "pickups"}{p.blocked && <b className="text-red-700"> · Blocked</b>}</div>
-        </div>
-        {p.email !== me && !confirm && (
-          <button className={"press h-12 px-4 rounded-full bg-white/80 font-bold " + (p.blocked ? "" : "text-red-700")} disabled={busy}
-            aria-label={(p.blocked ? "Unblock " : "Block ") + p.name} onClick={() => (p.blocked ? set(false) : setConfirm(true))}>
-            {busy ? "Saving…" : p.blocked ? "Unblock" : "Block"}
-          </button>
-        )}
-      </div>
-      {confirm && (
-        <div className="mt-3">
-          <p className="text-sm">{p.name} will be signed out and can't upload until you unblock them. Their pickups stay.</p>
-          <div className="grid grid-cols-2 gap-2 mt-2">
-            <button className="press h-12 rounded-full bg-white/80 font-bold" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
-            <button className="press h-12 rounded-full bg-red-600 text-white font-bold" disabled={busy} onClick={() => set(true)}>{busy ? "Saving…" : "Block"}</button>
-          </div>
-        </div>
-      )}
-      {error && <p className="text-sm font-semibold text-red-700 mt-2" role="alert">{error}</p>}
-    </li>
-  );
-}
-
 export default function Admin({ me, go }) {
   const [filter, setFilter] = useState("pending");
   const [items, setItems] = useState(null); // null while loading
@@ -192,7 +154,6 @@ export default function Admin({ me, go }) {
   const [waiting, setWaiting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
   const request = useRef(0); // ignores replies for a tab that is no longer open
 
   const load = useCallback(async (which, offset = 0) => {
@@ -200,8 +161,7 @@ export default function Admin({ me, go }) {
     setBusy(true); setError("");
     if (!offset) setItems(null);
     try {
-      const [out, count] = await Promise.all([
-        which === "people" ? api("adminPeople") : api("adminList", { status: which, offset }), api("adminWaiting")]);
+      const [out, count] = await Promise.all([api("adminList", { status: which, offset }), api("adminWaiting")]);
       if (mine !== request.current) return;
       setItems((old) => {
         const have = new Set(offset ? old.map((x) => x.id) : []);
@@ -222,11 +182,6 @@ export default function Admin({ me, go }) {
     setItems((l) => l.map((x) => (x.id === id ? { ...x, status, reason } : x)));
     setWaiting((n) => n + (status === "pending") - (before === "pending"));
   };
-
-  const people = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return filter === "people" && items ? items.filter((p) => (p.name + " " + p.email).toLowerCase().includes(q)) : [];
-  }, [filter, items, search]);
 
   return (
     <div className="screen" style={{ maxWidth: 1120 }}>
@@ -258,18 +213,7 @@ export default function Admin({ me, go }) {
       )}
       {!items && !error && <p className="text-center py-12 text-[color:var(--ink-soft)]" role="status">Loading…</p>}
 
-      {items && filter === "people" && (
-        <>
-          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or email" aria-label="Search people"
-            className="glass w-full h-14 rounded-full px-5 mb-3 font-semibold outline-none" />
-          <ul className="grid gap-3 md:grid-cols-2">
-            {people.map((p) => <Person key={p.id} p={p} me={me} onChange={(id, blocked) => setItems((l) => l.map((x) => (x.id === id ? { ...x, blocked } : x)))} />)}
-          </ul>
-          {!people.length && <p className="text-center py-12 text-[color:var(--ink-soft)]">Nobody matches that search.</p>}
-        </>
-      )}
-
-      {items && filter !== "people" && (items.length ? (
+      {items && (items.length ? (
         <ul className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((x) => <PickupCard key={x.id} item={x} me={me} onDecide={onDecide} />)}
         </ul>
